@@ -25,3 +25,16 @@ export {
   validateReport,
   validateTask,
 } from "./validate.js";
+export {
+  CrewRuntime,
+  type CrewRunResult,
+  type CrewRuntimeOptions,
+  type CrewSpawnInput,
+} from "./runtime.js";
+export {
+  RAISE_ASK_TOOL,
+  SPAWN_CREW_THREAD_TOOL,
+  createRaiseAskTool,
+  createSpawnCrewThreadTool,
+  type SpawnCrewThreadToolOptions,
+} from "./tool.js";

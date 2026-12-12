@@ -1,7 +1,6 @@
 # 队长与船员协议（L3）
 
-> 状态：L3 第 1 步，只有**契约、schema 与校验**（`packages/core/src/crew/`）。没有执行器、没有事件写入、没有 UI、没有跨机器。
-> 本文中的事件字段是协议定义，执行器落地时按此写；现在代码里只有纯函数。
+> 状态：L3 第 2 步——契约已接到工具层（`spawn_crew_thread` + `CrewRuntime`，`packages/core/src/crew/`）。仍然没有 UI、没有跨机器、没有 ask 超时与 owner 过期回收。
 
 ## 0. 结论
 
@@ -134,8 +133,27 @@ Captain 不是新的运行时对象：它是一个承担分发与决策职责的
 
 为什么：两个写者同时改同一文件，冲突要到 git 合并或测试失败才暴露，代价远高于一次显式转移。代价是 owner 线程失败或超时后没人能接手，必须有人显式 transfer——超时回收和心跳同样留给执行器。
 
-## 6. 边界与下一步
+## 6. 执行接线（L3 第 2 步）
 
-- 本轮**没有**执行器：不写日志、不建线程、不调 provider、不接 CLI。`crew/*` 是纯 schema + 纯函数，测试覆盖 11 条。
-- 未定：ask 超时、owner 过期回收、队长与 L2 `spawn_subagent` 的接线（用 Task 还是继续用 `task` 文本）、跨机器信任模型。
-- 下一轮（L3 第 2 步）：把 `validateTask` / `validateReport` 接进实际调用路径，并补 `owner_changed` / `decision` 事件类型。
+`CrewRuntime` 把前面的契约接进 `ThreadRuntime`：
+
+- **工具**：`spawn_crew_thread`，入参是 Task。`execute` 里再做一次 `validateTask`（可判定性无法写进 JSON schema）。
+- **线程**：`ThreadRuntime.createThread` 建独立工作区；runner 里构造 crew 的 `Agent`，system prompt 是 `CREW_SYSTEM_PROMPT`，user message 是 `renderCrewBrief(task)`——只含 goal / done_criteria / scope_out / context_files。
+- **父日志**：只写 `crew_spawned` 与 `crew_report` 两条，子线程的 assistant/tool 事件在它自己的日志里。
+- **深度**：captain 的 `crewDepth` 是 0，可以派；crew runner 里注册的 `spawn_crew_thread` 固定 `crewDepth: 1`，调用直接得到 `crew_depth`（“a crew thread cannot spawn another crew thread”），不建线程。
+- **crew 内仍可派子代理**：crew 的 registry 注册了 `spawn_subagent`（depth 0，子代理仍可嵌套到深度 3）。
+- **ask 流**：crew 里 `raise_ask` 收集 ask → `crew_report.asks`。父三选一，全部写事件：
+  - `answerAsk` → `crew_decision`（含 answer、by、rationale）；
+  - `rejectAsk` → `crew_ask_rejected`（含 reason）；
+  - `escalateAsk` → `crew_ask_escalated`（交给上层）。
+  `assertAsksSettled` 在还有未结算 ask 时抛 `crew_ask_unresolved`，这就是“不许静默丢弃”的执行点。
+- **owner**：创建线程时 `claimOwnership(unitId=threadId, "crew:<threadId>")`，结束后不自动释放；`claimOwner` 换人会得到 `crew_owner_conflict`，只能 `transferOwner` 显式转交。
+- **失败语义**：provider 抛错或 turn 非 `completed` 时返回失败 Report（`conclusion: "crew thread failed: ..."`，`needs_parent` 带原因），父拿到 `isError: true` 的 tool result 与 `crew_report.failed`。
+
+代价与缺口：结算状态（哪些 ask 已答/已拒）只在 `CrewRuntime` 内存里，进程重启后事件还在父日志但 `pendingAsks` 会忘；crew 线程用独立工作区，父要访问产物得走 `artifacts` 路径；没有 UI，所以 ask 只能由上层代码或队长 agent 处理。
+
+## 7. 边界与下一步
+
+- 已接工具层，但没接 CLI：`spawn_crew_thread` 只注册给调用方（队长 agent 或库使用者）。
+- 未定：ask 超时、owner 过期回收、结算状态持久化、队长自身的执行器、跨机器信任模型。
+- `owner_changed` 事件仍只在协议里，代码用 `claimOwner` / `transferOwner` 改内存状态，没有写事件；接持久化时补。

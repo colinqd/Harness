@@ -1,4 +1,5 @@
 import type { SafetyMode, SafetyModeSource } from "../permissions/safety.js";
+import type { CrewReport } from "../crew/types.js";
 import type { SubagentReport } from "../subagents/types.js";
 import type { ContentBlock, Message, RiskLevel, TurnEndReason, Usage } from "../types.js";
 
@@ -44,6 +45,47 @@ export interface SubagentReportEvent extends SessionEventBase {
   childSessionId: string;
   report: SubagentReport;
   failed?: boolean;
+}
+
+export interface CrewSpawnedEvent extends SessionEventBase {
+  type: "crew_spawned";
+  threadId: string;
+  goal: string;
+  doneCriteria: string[];
+  scopeOut?: string[];
+  depth: number;
+}
+
+export interface CrewReportEvent extends SessionEventBase {
+  type: "crew_report";
+  threadId: string;
+  report: CrewReport;
+  failed?: boolean;
+}
+
+export interface CrewDecisionEvent extends SessionEventBase {
+  type: "crew_decision";
+  threadId: string;
+  askTitle: string;
+  decision: string;
+  by: "parent" | "user";
+  rationale?: string;
+}
+
+export interface CrewAskRejectedEvent extends SessionEventBase {
+  type: "crew_ask_rejected";
+  threadId: string;
+  askTitle: string;
+  reason: string;
+  by: "parent" | "user";
+}
+
+export interface CrewAskEscalatedEvent extends SessionEventBase {
+  type: "crew_ask_escalated";
+  threadId: string;
+  askTitle: string;
+  reason: string;
+  by: "parent" | "user";
 }
 
 export interface UserMessageEvent extends SessionEventBase {
@@ -111,6 +153,11 @@ export type SessionEvent =
   | SafetyModeChangedEvent
   | SubagentSpawnedEvent
   | SubagentReportEvent
+  | CrewSpawnedEvent
+  | CrewReportEvent
+  | CrewDecisionEvent
+  | CrewAskRejectedEvent
+  | CrewAskEscalatedEvent
   | UserMessageEvent
   | AssistantMessageEvent
   | ToolResultEvent
@@ -146,6 +193,11 @@ export function parseSessionLine(line: string): SessionEvent | undefined {
     case "safety_mode_changed":
     case "subagent_spawned":
     case "subagent_report":
+    case "crew_spawned":
+    case "crew_report":
+    case "crew_decision":
+    case "crew_ask_rejected":
+    case "crew_ask_escalated":
     case "user_message":
     case "assistant_message":
     case "tool_result":

@@ -63,6 +63,33 @@ export interface CrewOwnerState {
   owner?: string;
 }
 
+export const CREW_SYSTEM_PROMPT = [
+  "You are a crew thread in a harness.",
+  "Your context starts from the Task only; you cannot see the captain's messages.",
+  "Work inside your own workspace and return one final conclusion.",
+  "The captain consumes only your structured Report, not your intermediate steps.",
+  "If you need a decision the Task cannot settle, call raise_ask; do not put a question in your conclusion.",
+].join("\n");
+
+export function renderCrewBrief(task: CrewTask): string {
+  const list = (items: string[]): string => (items.length > 0 ? items.map((item) => `- ${item}`).join("\n") : "- (none)");
+  return [
+    "Task",
+    task.goal,
+    "",
+    "Done criteria:",
+    list(task.done_criteria),
+    "",
+    "Out of scope:",
+    list(task.scope_out),
+    "",
+    "Files you may rely on:",
+    list(task.context_files),
+    "",
+    "When finished, answer with a concise conclusion. Do not ask the captain for intermediate progress.",
+  ].join("\n");
+}
+
 export const CREW_ERROR_CODES = {
   taskMissingGoal: "crew_task_missing_goal",
   taskMissingCriteria: "crew_task_missing_criteria",
