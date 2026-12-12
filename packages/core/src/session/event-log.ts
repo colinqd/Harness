@@ -1,4 +1,5 @@
 import type { SafetyMode, SafetyModeSource } from "../permissions/safety.js";
+import type { SubagentReport } from "../subagents/types.js";
 import type { ContentBlock, Message, RiskLevel, TurnEndReason, Usage } from "../types.js";
 
 export const SESSION_FORMAT_VERSION = 1 as const;
@@ -24,6 +25,25 @@ export interface SafetyModeChangedEvent extends SessionEventBase {
   from: SafetyMode | null;
   to: SafetyMode;
   source: SafetyModeSource;
+}
+
+export interface SubagentSpawnedEvent extends SessionEventBase {
+  type: "subagent_spawned";
+  subagentId: string;
+  childSessionId: string;
+  task: string;
+  doneCriteria: string[];
+  scopeOut?: string[];
+  maxSteps: number;
+  depth: number;
+}
+
+export interface SubagentReportEvent extends SessionEventBase {
+  type: "subagent_report";
+  subagentId: string;
+  childSessionId: string;
+  report: SubagentReport;
+  failed?: boolean;
 }
 
 export interface UserMessageEvent extends SessionEventBase {
@@ -89,6 +109,8 @@ export interface ErrorEvent extends SessionEventBase {
 export type SessionEvent =
   | SessionStartEvent
   | SafetyModeChangedEvent
+  | SubagentSpawnedEvent
+  | SubagentReportEvent
   | UserMessageEvent
   | AssistantMessageEvent
   | ToolResultEvent
@@ -122,6 +144,8 @@ export function parseSessionLine(line: string): SessionEvent | undefined {
   switch (record.type) {
     case "session":
     case "safety_mode_changed":
+    case "subagent_spawned":
+    case "subagent_report":
     case "user_message":
     case "assistant_message":
     case "tool_result":

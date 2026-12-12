@@ -65,12 +65,78 @@ handoff 输出：子 agent 的 `TurnResult.text` + 可选的产物（文件路�
 
 为什么用“上下文切片”而不是共享内存：子 agent 的上下文应该围绕任务，而不是父的完整历史；切片迫使父 agent 做信息压缩，降低 token 成本，也减少子 agent 被无关信息干扰。
 
+### 3.1 L2 子代理（已实现）
+
+M4 的目标契约还没有全部落地；L2 先实现了一个可测试的最小闭环：
+
+- **工具**：`spawn_subagent`。入参：
+
+  | 字段 | 必填 | 说明 |
+  | --- | --- | --- |
+  | `task` | 是 | 自足的任务描述 |
+  | `done_criteria` | 是 | 完成标准数组，至少一条；缺失/为空直接拒绝（`subagent_invalid_task`） |
+  | `scope_out` | 否 | 不做什么 |
+  | `max_steps` | 否 | provider 调用上限，默认 12 |
+
+- **冷启动**：子代理是一个新的 `Agent` + 新的 `Session`，上下文只有 `renderSubagentTask(task)` 这一条 user message，拿不到父会话消息。父会话的 `parentId` 只用于关联日志；测试断言子 provider 的第一次请求只有 1 条消息。
+- **共享工作区**：子代理与父使用同一个 `workspace`（和 Capy 一致）；不创建 worktree。这是与 thread 的关键区别。
+- **独立日志**：子会话是独立 JSONL（`parentId` 指向父 session）。父日志只追加两条子代理事件：`subagent_spawned` 与 `subagent_report`；子代理的中间 assistant/tool 事件不进父日志。`subagent_spawned` 表示“已抢到并发槽、开始执行”，不是“已被接受”，排队期间不写事件。这两套事件分属不同层，不要互认：`child_*` 是 thread 运行时的线程生命周期，`subagent_*` 是工具层的一次调用。
+- **只回 Report**：`spawn_subagent` 的 tool result 是结构化 Report：`{conclusion, artifacts[], needs_parent[], cost}`。父模型只看到这条 tool result，不看到子代理的中间步骤；父消息数不会随子代理步数增长（测试用 3 步子代理验证父消息恒为 4）。
+- **深度上限 3**：父 depth=0，子/孙/曾孙 depth=1/2/3；`depth >= 3` 再 spawn 返回 `subagent_depth`，错误信息含 max depth。第 4 层不会创建子会话。
+- **并发**：`SubagentPool` 使用与 `ThreadRuntime` 相同的 FIFO 队列语义，默认并发 3；超出的 spawn 排队而不是丢弃；`activeCount` / `queuedCount` 可观测。
+- **失败语义**：子代理 provider 抛错、`max_steps`、`aborted`、`length` 都转成失败 Report（`conclusion: "subagent failed: ..."`，`needs_parent` 带原因），父收到 `isError: true` 的 tool result 与 `subagent_report.failed`，不会静默。
+- **安全**：子代理的 `PermissionEngine` 使用父 `config.safety.mode`；`off` 下工具放行，`strict` 下写/执行 ask 且无审批人时拒绝。测试各验一次。
+
+Report 的形状只有这四个字段，成功与失败同构（失败只是 `conclusion` 前缀 `subagent failed:` 且 `needs_parent` 给出原因），父不需要分支解析：
+
+```json
+{
+  "conclusion": "child conclusion",
+  "artifacts": [],
+  "needs_parent": [],
+  "cost": { "inputTokens": 1200, "outputTokens": 300 }
+}
+```
+
+```json
+{
+  "conclusion": "subagent failed: max_steps (12)",
+  "artifacts": [],
+  "needs_parent": ["max_steps (12)"],
+  "cost": { "inputTokens": 2400, "outputTokens": 900 }
+}
+```
+
+注册方式（父 Agent 的 registry）：
+
+```ts
+const pool = new SubagentPool({ config, provider, sessionStore });
+const tools = createDefaultRegistry();
+tools.register(createSpawnSubagentTool({ pool, parentSession: session, depth: 0 }));
+```
+
+`SubagentPool` 自己会在每个子代理 registry 里注册同一工具并把 `depth + 1` 传下去，所以孙/曾孙的 spawn 仍受同一个深度上限约束。
+
+与 thread 的区别：
+
+| 维度 | L2 subagent | thread runtime |
+| --- | --- | --- |
+| 工作区 | 与父共享 | 独立 `.harness/threads/<id>/workspace` 或 worktree |
+| 生命周期 | 父 turn 内等待结果，不跨 turn | 可 waiting/idle，跨 turn/跨进程恢复 |
+| 上下文 | 只有 task，冷启动 | 只有 task，冷启动 |
+| 父日志 | `subagent_spawned` + `subagent_report` | `child_spawned` + `child_completed/child_failed` |
+| 唤醒 | 父等待 Promise，无 timer | 消息 / 子完成 / timer |
+| 并发 | `SubagentPool` FIFO 3 | `ThreadRuntime` FIFO 3 |
+| 适合 | 一次性的调研/实现切片 | 需要独立工作区与长时间等待的协作对象 |
+
+M4 仍缺：handoff 的 `context` 切片、工具子集收窄、token/时间预算传播、取消树、任务图。L2 只固定了“冷启动 + Report + 深度 + 并发 + 失败”这五个最容易把错误固化进 schema 的点。
+
 ## 4. 调度与并发
 
 M4 的最小调度器：
 
 - **任务图**：节点 = 子任务；边 = 依赖。无依赖的只读任务可并行。
-- **并发上限**：默认 4；每个子 agent 一个进程内协程（Promise），共享事件循环。
+- **并发上限**：目标默认 4；已实现的 L2 `SubagentPool` 与 thread runtime 一致取 **3**（FIFO，可配）。每个子 agent 一个进程内协程（Promise），共享事件循环。
 - **写锁**：工作区级单写锁；需要写时排队，避免两个子 agent 改同一文件。
 - **取消树**：父取消 → 所有子 `AbortController.abort()`；子失败不自动取消兄弟，除非任务图声明 `fail_fast`。
 - **预算**：父预留总额；子超支先压缩，再中止并返回部分结果；父决定是否续跑。

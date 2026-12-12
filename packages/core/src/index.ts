@@ -89,3 +89,5 @@ export {
 } from "./permissions/engine.js";
 
 export * from "./thread/index.js";
+
+export * from "./subagents/index.js";

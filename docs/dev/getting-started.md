@@ -212,12 +212,13 @@ harness/
       sandbox/          SandboxBackend、受限直跑、树回收
       session/          JSONL 事件、恢复、fork
       thread/           Thread 事件日志、Task/Report、三种唤醒
+      subagents/        spawn_subagent、冷启动子代理、深度/并发
       tools/            注册表、路径/命令守卫、内置工具
       config.ts         环境变量与默认值
       types.ts          消息、工具、provider 接口
     cli/src/            args / REPL / headless / 渲染
   scripts/              sandbox-poc
-  tests/                77 个离线行为测试
+  tests/                84 个离线行为测试
   docs/
     architecture/       设计文档（先读这里）
     dev/                开发指南
