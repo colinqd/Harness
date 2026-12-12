@@ -1,6 +1,8 @@
 import { createInterface } from "node:readline/promises";
 import {
+  SAFETY_MODES,
   VERSION,
+  isSafetyMode,
   type AgentEvent,
   type ApprovalHandler,
   type HarnessConfig,
@@ -10,6 +12,7 @@ import {
 } from "@harness/core";
 import { renderEvent } from "./render.js";
 import { createAgent, describeTools } from "./runtime.js";
+import { printSafetyBanner } from "./safety.js";
 
 const APPROVAL_TIMEOUT_MS = 60_000;
 
@@ -24,6 +27,7 @@ export interface ReplOptions {
 export async function runRepl(options: ReplOptions): Promise<number> {
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdout.isTTY });
   let session = options.session;
+  let config = options.config;
   let autoApprove = options.autoApprove;
   let active: AbortController | undefined;
   let approvalPending = false;
@@ -69,7 +73,7 @@ export async function runRepl(options: ReplOptions): Promise<number> {
 
   const buildAgent = (onEvent: (event: AgentEvent) => void) =>
     createAgent({
-      config: options.config,
+      config,
       provider: options.provider,
       session,
       approval,
@@ -98,7 +102,8 @@ export async function runRepl(options: ReplOptions): Promise<number> {
       `harness ${VERSION} | M0`,
       `session  ${session.id}`,
       `provider ${options.provider.id} (${options.provider.model})`,
-      `workspace ${options.config.workspace}`,
+      `workspace ${config.workspace}`,
+      `safety   ${config.safety.mode}`,
       `log      ${session.path}`,
       "type /help for commands, /exit to leave",
       "",
@@ -124,6 +129,7 @@ export async function runRepl(options: ReplOptions): Promise<number> {
             "/session         当前会话 id、日志路径、事件数、token 用量",
             "/history         最近 12 条消息的角色与预览",
             "/tools           列出内置工具、风险等级、说明",
+            "/safety [mode]   查看或切换安全模式（strict|standard|permissive|off）",
             "/approve on|off  开启/关闭自动批准（默认关闭）",
             "/new             新建会话",
             "/exit            退出",
@@ -160,6 +166,28 @@ export async function runRepl(options: ReplOptions): Promise<number> {
         process.stdout.write(`${describeTools()}\n`);
         continue;
       }
+      if (action === "/safety") {
+        const value = input.split(/\s+/)[1]?.toLowerCase();
+        if (value === undefined) {
+          process.stdout.write(`safety ${config.safety.mode}\nmodes  ${SAFETY_MODES.join(" | ")}\n`);
+          continue;
+        }
+        if (!isSafetyMode(value)) {
+          process.stdout.write(`unknown safety mode: ${value} (expected ${SAFETY_MODES.join("|")})\n`);
+          continue;
+        }
+        const from = config.safety.mode;
+        if (value === from) {
+          process.stdout.write(`safety mode already ${from}\n`);
+          continue;
+        }
+        session.append({ type: "safety_mode_changed", from, to: value, source: "interactive" });
+        config = { ...config, safety: { mode: value, source: "interactive" } };
+        agent = buildAgent((event) => renderEvent(event, { out: process.stdout, showToolOutput: true }));
+        process.stdout.write(`safety mode: ${from} -> ${value}\n`);
+        printSafetyBanner(value);
+        continue;
+      }
       if (action === "/approve") {
         const value = input.split(/\s+/)[1]?.toLowerCase();
         if (value === "on" || value === "off") autoApprove = value === "on";
@@ -168,9 +196,11 @@ export async function runRepl(options: ReplOptions): Promise<number> {
       }
       if (action === "/new") {
         session = options.store.create({
-          workspace: options.config.workspace,
+          workspace: config.workspace,
           provider: options.provider.id,
           model: options.provider.model,
+          safetyMode: config.safety.mode,
+          safetySource: config.safety.source,
         });
         agent = buildAgent((event) => renderEvent(event, { out: process.stdout, showToolOutput: true }));
         process.stdout.write(`new session ${session.id}\n`);

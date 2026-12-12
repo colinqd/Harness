@@ -2,7 +2,7 @@ import { z } from "zod";
 import { RestrictedDirectBackend } from "../../sandbox/restricted-direct.js";
 import type { SandboxBackend, SandboxExecResult } from "../../sandbox/types.js";
 import type { ToolDefinition } from "../../types.js";
-import { inspectBashCommand } from "../bash-guard.js";
+import { inspectBashCommand, touchesProtectedSafetyPath } from "../bash-guard.js";
 
 const input = z.object({
   command: z.string().min(1).describe("Shell command to run with the workspace root as cwd"),
@@ -46,17 +46,23 @@ export const bashTool: ToolDefinition<BashInput> = {
   capabilities: ["process.exec", "fs.read", "fs.write"],
   idempotent: false,
   async execute(args, ctx) {
-    const check = inspectBashCommand(args.command, ctx.workspace);
-    if (!check.ok) return { content: `command rejected: ${check.reason}`, isError: true };
+    if (touchesProtectedSafetyPath(args.command)) {
+      return { content: "refusing to run a command that touches the safety config or session audit log", isError: true };
+    }
+    if (ctx.safetyMode !== "off") {
+      const check = inspectBashCommand(args.command, ctx.workspace);
+      if (!check.ok) return { content: `command rejected: ${check.reason}`, isError: true };
+    }
 
-    const sandbox: SandboxBackend = ctx.sandbox ?? new RestrictedDirectBackend({ workspace: ctx.workspace });
+    const sandbox: SandboxBackend =
+      ctx.sandbox ?? new RestrictedDirectBackend({ workspace: ctx.workspace, enforceCommandGuard: ctx.safetyMode !== "off" });
     let result: SandboxExecResult;
     try {
       result = await sandbox.exec({
         command: args.command,
         cwd: ctx.workspace,
         timeoutMs: args.timeout_ms ?? 30_000,
-        network: "allow",
+        network: ctx.safetyMode === "strict" ? "deny" : "allow",
         overflowDir: ctx.overflowDir,
         label: `bash-${Date.now().toString(36)}`,
         ...(ctx.signal ? { signal: ctx.signal } : {}),
@@ -87,6 +93,7 @@ export const bashTool: ToolDefinition<BashInput> = {
         durationMs: result.durationMs,
         networkEnforced: result.networkEnforced,
         sandbox: sandbox.name,
+        safetyMode: ctx.safetyMode ?? "standard",
       },
     };
   },

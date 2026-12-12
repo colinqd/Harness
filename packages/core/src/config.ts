@@ -1,5 +1,13 @@
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { z } from "zod";
+import { HarnessError } from "./errors.js";
+import {
+  isSafetyMode,
+  parseSafetyMode,
+  type SafetyMode,
+  type SafetyModeSource,
+} from "./permissions/safety.js";
 
 export type ApprovalMode = "ask" | "allow" | "deny";
 export type ProviderKind = "openai" | "mock";
@@ -10,13 +18,24 @@ export interface HarnessConfig {
   model: string;
   baseUrl: string;
   apiKey?: string;
+  /** @deprecated Legacy approval switch. The CLI policy is driven by safety.mode. */
   approvalMode: ApprovalMode;
+  safety: {
+    mode: SafetyMode;
+    source: SafetyModeSource;
+  };
   maxSteps: number;
   tokenBudget: number;
   toolOutputLimit: number;
   sessionDir: string;
   systemPrompt: string;
 }
+
+export type ConfigOverrides = Partial<Omit<HarnessConfig, "safety">> & {
+  safety?: Partial<HarnessConfig["safety"]>;
+};
+
+export const CONFIG_FILENAME = "harness.config.json";
 
 export const DEFAULT_SYSTEM_PROMPT = [
   "You are harness, a terminal coding agent running on the user's machine.",
@@ -32,8 +51,20 @@ const numberFromEnv = (value: string | undefined, fallback: number): number => {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 };
 
+const safetyModeSchema = z.enum(["strict", "standard", "permissive", "off"]);
+
+const workspaceConfigSchema = z
+  .object({
+    safety: z
+      .object({
+        mode: safetyModeSchema,
+      })
+      .optional(),
+  })
+  .passthrough();
+
 export function loadConfig(
-  overrides: Partial<HarnessConfig> = {},
+  overrides: ConfigOverrides = {},
   env: NodeJS.ProcessEnv = process.env,
 ): HarnessConfig {
   const workspace = resolve(overrides.workspace ?? process.cwd());
@@ -46,6 +77,37 @@ export function loadConfig(
         ? "openai"
         : "mock";
 
+  const fileMode = readWorkspaceSafetyMode(workspace);
+  const envModeRaw = env.HARNESS_SAFETY?.trim();
+  const envMode = envModeRaw ? parseSafetyMode(envModeRaw) : undefined;
+  const overrideMode = overrides.safety?.mode;
+  if (overrideMode !== undefined && !isSafetyMode(overrideMode)) {
+    throw new HarnessError(`invalid safety mode: ${String(overrideMode)}`, "config_invalid");
+  }
+
+  const legacyApproval =
+    overrides.approvalMode !== undefined
+      ? overrides.approvalMode
+      : env.HARNESS_APPROVAL !== undefined
+        ? parseApproval(env.HARNESS_APPROVAL)
+        : undefined;
+  const legacyMode = legacyApproval !== undefined ? approvalToSafety(legacyApproval) : undefined;
+
+  const safetyMode: SafetyMode = overrideMode ?? envMode ?? fileMode ?? legacyMode ?? "standard";
+  const safetySource: SafetyModeSource =
+    overrides.safety?.source ??
+    (overrideMode !== undefined
+      ? "cli"
+      : envMode !== undefined
+        ? "env"
+        : fileMode !== undefined
+          ? "config"
+          : legacyMode !== undefined
+            ? env.HARNESS_APPROVAL !== undefined
+              ? "env"
+              : "cli"
+            : "default");
+
   const config: HarnessConfig = {
     workspace,
     provider,
@@ -53,6 +115,10 @@ export function loadConfig(
     baseUrl: overrides.baseUrl ?? env.OPENAI_BASE_URL ?? "https://api.openai.com/v1",
     apiKey,
     approvalMode: overrides.approvalMode ?? parseApproval(env.HARNESS_APPROVAL),
+    safety: {
+      mode: safetyMode,
+      source: safetySource,
+    },
     maxSteps: overrides.maxSteps ?? numberFromEnv(env.HARNESS_MAX_STEPS, 24),
     tokenBudget: overrides.tokenBudget ?? numberFromEnv(env.HARNESS_TOKEN_BUDGET, 64_000),
     toolOutputLimit: overrides.toolOutputLimit ?? numberFromEnv(env.HARNESS_TOOL_OUTPUT_LIMIT, 12_000),
@@ -64,6 +130,34 @@ export function loadConfig(
   return configSchema.parse(config);
 }
 
+function readWorkspaceSafetyMode(workspace: string): SafetyMode | undefined {
+  const file = join(workspace, CONFIG_FILENAME);
+  if (!existsSync(file)) return undefined;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new HarnessError(
+      `invalid ${CONFIG_FILENAME}: ${error instanceof Error ? error.message : String(error)}`,
+      "config_invalid",
+    );
+  }
+  const parsed = workspaceConfigSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new HarnessError(
+      `invalid ${CONFIG_FILENAME}: ${parsed.error.issues.map((issue) => issue.message).join("; ")}`,
+      "config_invalid",
+    );
+  }
+  return parsed.data.safety?.mode;
+}
+
+function approvalToSafety(mode: ApprovalMode): SafetyMode {
+  if (mode === "allow") return "permissive";
+  if (mode === "deny") return "strict";
+  return "standard";
+}
+
 const configSchema = z.object({
   workspace: z.string().min(1),
   provider: z.enum(["openai", "mock"]),
@@ -71,6 +165,10 @@ const configSchema = z.object({
   baseUrl: z.string().url(),
   apiKey: z.string().optional(),
   approvalMode: z.enum(["ask", "allow", "deny"]),
+  safety: z.object({
+    mode: safetyModeSchema,
+    source: z.enum(["cli", "env", "config", "resume", "interactive", "default"]),
+  }),
   maxSteps: z.number().int().min(1).max(200),
   tokenBudget: z.number().int().min(1_000),
   toolOutputLimit: z.number().int().min(500),

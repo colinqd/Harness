@@ -25,12 +25,16 @@ export {
   globTool,
   inspectBashCommand,
   isInside,
+  isProtectedSafetyTarget,
   listTool,
   normalizeWorkspace,
   readTool,
+  resolveToolPath,
   resolveWorkspacePath,
   runShellCommand,
+  assertToolWritablePath,
   toDisplayPath,
+  touchesProtectedSafetyPath,
   writeTool,
 } from "./tools/index.js";
 export { MockProvider, type MockProviderOptions, type MockTurn } from "./providers/mock.js";
@@ -45,6 +49,7 @@ export {
   type AssistantMessageEvent,
   type CompactionEvent,
   type ErrorEvent,
+  type SafetyModeChangedEvent,
   type PermissionAskedEvent,
   type PermissionEvent,
   type SessionEvent,
@@ -62,6 +67,18 @@ export {
   type PolicyOptions,
   type PolicyVerdict,
 } from "./permissions/policy.js";
+export {
+  SAFETY_MODES,
+  assertSubagentSafety,
+  createSafetyPolicy,
+  isProtectedSafetyCommand,
+  isProtectedSafetyPath,
+  isSafetyMode,
+  parseSafetyMode,
+  safetyRank,
+  type SafetyMode,
+  type SafetyModeSource,
+} from "./permissions/safety.js";
 export {
   PermissionEngine,
   type ApprovalHandler,

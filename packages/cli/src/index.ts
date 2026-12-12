@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { SessionStore, VERSION, loadConfig, type ApprovalMode } from "@harness/core";
+import { SessionStore, VERSION, loadConfig, type HarnessConfig } from "@harness/core";
 import { parseArgs, usage } from "./args.js";
 import { runHeadless } from "./headless.js";
 import { runRepl } from "./repl.js";
 import { createProvider } from "./runtime.js";
+import { isNonInteractive, printSafetyBanner, resolveStartupSafety } from "./safety.js";
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const { args, errors } = parseArgs(argv);
@@ -20,25 +21,62 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return 2;
   }
 
-  const approvalMode: ApprovalMode | undefined = args.yes ? "allow" : undefined;
   const config = loadConfig({
     ...(args.cwd ? { workspace: args.cwd } : {}),
     ...(args.provider ? { provider: args.provider } : {}),
     ...(args.model ? { model: args.model } : {}),
     ...(args.sessionDir ? { sessionDir: args.sessionDir } : {}),
-    ...(approvalMode ? { approvalMode } : {}),
+    ...(args.safety ? { safety: { mode: args.safety } } : {}),
   });
   const { provider, notice } = createProvider(config);
   if (notice) process.stderr.write(`${notice}\n`);
 
   const store = new SessionStore(config.sessionDir);
-  const session = args.resume
-    ? store.resume(args.resume)
-    : store.create({ workspace: config.workspace, provider: provider.id, model: provider.model });
+  const resumed = args.resume ? store.resume(args.resume) : undefined;
+  const resumedMode = resumed?.safetyMode();
+  const startup = resolveStartupSafety({
+    ...(args.safety ? { cli: args.safety } : {}),
+    configMode: config.safety.mode,
+    configSource: config.safety.source,
+    ...(resumedMode ? { resumedMode } : {}),
+  });
+
+  const interactive = !isNonInteractive(args);
+  if (startup.mode === "off" && !interactive && !args.yesOff) {
+    process.stderr.write(
+      "error: --safety off requires --yes-off in non-interactive mode (off disables approvals and path/command restrictions)\n",
+    );
+    return 2;
+  }
+
+  const activeConfig: HarnessConfig = {
+    ...config,
+    safety: { mode: startup.mode, source: startup.source },
+  };
+  printSafetyBanner(startup.mode, process.stderr);
+
+  const session =
+    resumed ??
+    store.create({
+      workspace: activeConfig.workspace,
+      provider: provider.id,
+      model: provider.model,
+      safetyMode: startup.mode,
+      safetySource: startup.source,
+    });
+
+  if (resumed && resumedMode !== startup.mode) {
+    resumed.append({
+      type: "safety_mode_changed",
+      from: resumedMode ?? null,
+      to: startup.mode,
+      source: startup.source,
+    });
+  }
 
   if (args.headless !== undefined) {
     return await runHeadless({
-      config,
+      config: activeConfig,
       provider,
       session,
       prompt: args.headless,
@@ -46,7 +84,13 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     });
   }
 
-  return await runRepl({ config, provider, session, store, autoApprove: args.yes });
+  return await runRepl({
+    config: activeConfig,
+    provider,
+    session,
+    store,
+    autoApprove: args.yes,
+  });
 }
 
 main()

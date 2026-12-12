@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statS
 import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
 import { HarnessError } from "../errors.js";
+import type { SafetyMode, SafetyModeSource } from "../permissions/safety.js";
 import type { Message, Usage } from "../types.js";
 import {
   SESSION_FORMAT_VERSION,
@@ -22,6 +23,8 @@ export interface SessionCreateOptions {
   model: string;
   parentId?: string;
   id?: string;
+  safetyMode?: SafetyMode;
+  safetySource?: SafetyModeSource;
 }
 
 export interface SessionInfo {
@@ -72,6 +75,14 @@ export class Session {
   startEvent(): SessionStartEvent | undefined {
     return this._events.find(isSessionStart);
   }
+
+  safetyMode(): SafetyMode | undefined {
+    for (let index = this._events.length - 1; index >= 0; index -= 1) {
+      const event = this._events[index]!;
+      if (event.type === "safety_mode_changed") return event.to;
+    }
+    return this.startEvent()?.safetyMode;
+  }
 }
 
 export class SessionStore {
@@ -97,7 +108,16 @@ export class SessionStore {
       provider: options.provider,
       model: options.model,
       ...(options.parentId ? { parentId: options.parentId } : {}),
+      ...(options.safetyMode ? { safetyMode: options.safetyMode } : {}),
     });
+    if (options.safetyMode) {
+      session.append({
+        type: "safety_mode_changed",
+        from: null,
+        to: options.safetyMode,
+        source: options.safetySource ?? "default",
+      });
+    }
     return session;
   }
 
@@ -119,13 +139,19 @@ export class SessionStore {
     const header = source.startEvent()!;
     const cutoff = upToSeq ?? Number.POSITIVE_INFINITY;
     const copied = source.events.filter((event) => !isSessionStart(event) && event.seq <= cutoff);
+    let safetyMode = header.safetyMode;
+    for (const event of copied) {
+      if (event.type === "safety_mode_changed") safetyMode = event.to;
+    }
     const target = this.create({
       workspace: header.workspace,
       provider: header.provider,
       model: header.model,
       parentId: id,
+      ...(safetyMode ? { safetyMode, safetySource: "resume" as const } : {}),
     });
     for (const event of copied) {
+      if (event.type === "safety_mode_changed") continue;
       const { seq: _seq, at: _at, ...payload } = event;
       target.append(payload as SessionEventInput);
     }

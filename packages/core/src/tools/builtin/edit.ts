@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import type { ToolDefinition } from "../../types.js";
-import { resolveWorkspacePath, toDisplayPath } from "../path.js";
+import { isProtectedSafetyTarget, resolveToolPath, toDisplayPath } from "../path.js";
 
 const input = z.object({
   path: z.string().describe("File path relative to the workspace root"),
@@ -21,7 +21,10 @@ export const editTool: ToolDefinition<EditInput> = {
   capabilities: ["fs.read", "fs.write"],
   idempotent: false,
   async execute(args, ctx) {
-    const target = resolveWorkspacePath(ctx.workspace, args.path);
+    const target = resolveToolPath(ctx.workspace, args.path, ctx.safetyMode);
+    if (isProtectedSafetyTarget(ctx.workspace, target)) {
+      return { content: "refusing to modify the safety config or session audit log", isError: true };
+    }
     let raw: string;
     try {
       raw = readFileSync(target, "utf8");

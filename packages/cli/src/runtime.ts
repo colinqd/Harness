@@ -3,8 +3,8 @@ import {
   MockProvider,
   OpenAIProvider,
   PermissionEngine,
-  createDefaultPolicy,
   createDefaultRegistry,
+  createSafetyPolicy,
   type AgentEvent,
   type ApprovalHandler,
   type HarnessConfig,
@@ -50,7 +50,7 @@ export function createAgent(options: CreateAgentOptions): Agent {
   const approval: ApprovalHandler | undefined =
     options.approval ?? (options.autoApprove ? async () => true : undefined);
   const permissions = new PermissionEngine({
-    policy: createDefaultPolicy({ mode: options.config.approvalMode }),
+    policy: createSafetyPolicy({ mode: options.config.safety.mode }),
     ...(approval ? { approval } : {}),
   });
 

@@ -47,6 +47,10 @@ export function isSensitivePath(target: string): boolean {
   return SENSITIVE_PATH_PATTERNS.some((pattern) => pattern.test(target));
 }
 
+export function isSensitiveCommand(command: string): boolean {
+  return SENSITIVE_COMMAND.test(command);
+}
+
 export function createDefaultPolicy(options: PolicyOptions): PermissionPolicy {
   return {
     evaluate(request) {

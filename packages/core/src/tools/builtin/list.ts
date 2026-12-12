@@ -2,7 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ToolDefinition } from "../../types.js";
-import { resolveWorkspacePath, toDisplayPath } from "../path.js";
+import { resolveToolPath, toDisplayPath } from "../path.js";
 
 const input = z.object({
   path: z.string().optional().describe("Directory path relative to the workspace root (default: .)"),
@@ -19,7 +19,7 @@ export const listTool: ToolDefinition<ListInput> = {
   capabilities: ["fs.read"],
   idempotent: true,
   async execute(args, ctx) {
-    const target = resolveWorkspacePath(ctx.workspace, args.path ?? ".");
+    const target = resolveToolPath(ctx.workspace, args.path ?? ".", ctx.safetyMode);
     if (!existsSync(target)) return { content: `directory not found: ${args.path ?? "."}`, isError: true };
     if (!statSync(target).isDirectory()) return { content: `not a directory: ${args.path ?? "."}`, isError: true };
 

@@ -1,6 +1,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { PathEscapeError } from "../errors.js";
+import type { SafetyMode } from "../permissions/safety.js";
 
 export function normalizeWorkspace(workspace: string): string {
   const absolute = resolve(workspace);
@@ -47,6 +48,31 @@ export function assertWritablePath(workspace: string, target: string): void {
   if (existsSync(target) && statSync(target).isDirectory()) {
     throw new PathEscapeError(`target is a directory: ${target}`);
   }
+}
+
+/** Off mode bypasses the workspace jail; the safety policy still protects config/session paths. */
+export function resolveToolPath(workspace: string, input: string, safetyMode?: SafetyMode): string {
+  if (input.includes("\0")) throw new PathEscapeError(input);
+  if (safetyMode === "off") return resolve(workspace, input);
+  return resolveWorkspacePath(workspace, input);
+}
+
+export function assertToolWritablePath(workspace: string, target: string, safetyMode?: SafetyMode): void {
+  if (safetyMode === "off") return;
+  assertWritablePath(workspace, target);
+}
+
+const PROTECTED_SAFETY_FILES = new Set(["harness.config.json", ".harness/config.json", ".harness/safety.json"]);
+
+/**
+ * The safety switch and the append-only audit log are outside every mode, including off.
+ * Returns true for paths inside the workspace that must never be written by a tool.
+ */
+export function isProtectedSafetyTarget(workspace: string, target: string): boolean {
+  const root = normalizeWorkspace(workspace);
+  const rel = relative(root, target).split(sep).join("/").toLowerCase();
+  if (PROTECTED_SAFETY_FILES.has(rel)) return true;
+  return rel === ".harness/sessions" || rel.startsWith(".harness/sessions/");
 }
 
 export function toDisplayPath(workspace: string, target: string): string {

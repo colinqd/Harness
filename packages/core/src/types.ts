@@ -1,4 +1,5 @@
 import type { ZodType } from "zod";
+import type { SafetyMode } from "./permissions/safety.js";
 import type { SandboxBackend } from "./sandbox/types.js";
 
 export type RiskLevel = "low" | "medium" | "high";
@@ -64,6 +65,8 @@ export interface ToolContext {
   signal?: AbortSignal;
   /** Execution backend; bash falls back to restricted-direct when absent. */
   sandbox?: SandboxBackend;
+  /** Current safety mode; absent means standard (guards on). */
+  safetyMode?: SafetyMode;
 }
 
 export interface ToolDefinition<Input = unknown> {

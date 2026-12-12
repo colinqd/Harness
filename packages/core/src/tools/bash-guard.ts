@@ -17,7 +17,19 @@ const DENY_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /\bgit\s+(reset\s+--hard|filter-branch|rebase\s+--root)\b/i, reason: "git history rewrite" },
 ];
 
-const ABSOLUTE_WINDOWS = /[A-Za-z]:[\\/]/;
+const ABSOLUTE_WINDOWS = /(^|[\s"'=,:(/\\])[A-Za-z]:[\\/]/;
+
+const PROTECTED_SAFETY_PATH =
+  /(harness\.config\.json|\.harness[\\/](?:config|safety)\.json|\.harness[\\/]sessions(?:[\\/]|$))/i;
+
+/**
+ * The safety config and the append-only audit log must not be touched through the shell,
+ * even in off mode. This is intentionally a substring match: commands that merely mention
+ * these paths are rejected, because proving a command cannot write is not possible statically.
+ */
+export function touchesProtectedSafetyPath(command: string): boolean {
+  return PROTECTED_SAFETY_PATH.test(command);
+}
 const ABSOLUTE_POSIX = /(^|[\s"'=,:(])\/(?!\/)/m;
 const HOME_REFERENCE = /(^|[\s"'=,:(])(~|\$HOME\b|\$\{HOME\}|%USERPROFILE%)/i;
 

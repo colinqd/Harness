@@ -22,6 +22,17 @@ describe("CLI argument parsing", () => {
     expect(positional.args.headless).toBe("say hi");
   });
 
+  it("parses safety flags", () => {
+    const { args, errors } = parseArgs(["--safety", "off", "--yes-off"]);
+    expect(errors).toEqual([]);
+    expect(args.safety).toBe("off");
+    expect(args.yesOff).toBe(true);
+
+    expect(parseArgs(["--safety=permissive"]).args.safety).toBe("permissive");
+    expect(parseArgs(["--safety"]).errors[0]).toContain("--safety requires a mode");
+    expect(parseArgs(["--safety", "yolo"]).errors[0]).toContain("--safety must be");
+  });
+
   it("reports invalid options and missing values", () => {
     expect(parseArgs(["--headless"]).errors).toContain("--headless requires a prompt");
     expect(parseArgs(["--provider", "other"]).errors).toContain("--provider must be openai or mock");
@@ -32,5 +43,8 @@ describe("CLI argument parsing", () => {
     expect(usage()).toContain("--headless");
     expect(usage()).toContain("OPENAI_API_KEY");
     expect(usage()).toContain("--resume");
+    expect(usage()).toContain("--safety");
+    expect(usage()).toContain("--yes-off");
+    expect(usage()).toContain("HARNESS_SAFETY");
   });
 });

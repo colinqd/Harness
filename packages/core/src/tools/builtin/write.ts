@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 import type { ToolDefinition } from "../../types.js";
-import { assertWritablePath, resolveWorkspacePath, toDisplayPath } from "../path.js";
+import { assertToolWritablePath, isProtectedSafetyTarget, resolveToolPath, toDisplayPath } from "../path.js";
 
 const input = z.object({
   path: z.string().describe("File path relative to the workspace root"),
@@ -19,8 +19,11 @@ export const writeTool: ToolDefinition<WriteInput> = {
   capabilities: ["fs.write"],
   idempotent: true,
   async execute(args, ctx) {
-    const target = resolveWorkspacePath(ctx.workspace, args.path);
-    assertWritablePath(ctx.workspace, target);
+    const target = resolveToolPath(ctx.workspace, args.path, ctx.safetyMode);
+    if (isProtectedSafetyTarget(ctx.workspace, target)) {
+      return { content: "refusing to modify the safety config or session audit log", isError: true };
+    }
+    assertToolWritablePath(ctx.workspace, target, ctx.safetyMode);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, args.content, "utf8");
     return {

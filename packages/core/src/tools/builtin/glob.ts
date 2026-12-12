@@ -2,7 +2,7 @@ import { existsSync, globSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 import type { ToolDefinition } from "../../types.js";
-import { resolveWorkspacePath, toDisplayPath } from "../path.js";
+import { resolveToolPath, toDisplayPath } from "../path.js";
 
 const input = z.object({
   pattern: z.string().min(1).describe("Glob pattern such as **/*.ts or src/**/*.test.ts"),
@@ -20,10 +20,10 @@ export const globTool: ToolDefinition<GlobInput> = {
   capabilities: ["fs.read"],
   idempotent: true,
   async execute(args, ctx) {
-    if (args.pattern.startsWith("/") || args.pattern.includes("..") || /^[A-Za-z]:/.test(args.pattern)) {
+    if (ctx.safetyMode !== "off" && (args.pattern.startsWith("/") || args.pattern.includes("..") || /^[A-Za-z]:/.test(args.pattern))) {
       return { content: `invalid glob pattern (must stay inside the workspace): ${args.pattern}`, isError: true };
     }
-    const base = resolveWorkspacePath(ctx.workspace, args.path ?? ".");
+    const base = resolveToolPath(ctx.workspace, args.path ?? ".", ctx.safetyMode);
     if (!existsSync(base) || !statSync(base).isDirectory()) {
       return { content: `directory not found: ${args.path ?? "."}`, isError: true };
     }

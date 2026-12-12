@@ -1,4 +1,4 @@
-import { VERSION, type ProviderKind } from "@harness/core";
+import { SAFETY_MODES, type ProviderKind, type SafetyMode, VERSION } from "@harness/core";
 
 export interface CliArgs {
   headless?: string;
@@ -7,13 +7,15 @@ export interface CliArgs {
   model?: string;
   cwd?: string;
   sessionDir?: string;
+  safety?: SafetyMode;
   yes: boolean;
+  yesOff: boolean;
   help: boolean;
   version: boolean;
 }
 
 export function parseArgs(argv: string[]): { args: CliArgs; errors: string[] } {
-  const args: CliArgs = { yes: false, help: false, version: false };
+  const args: CliArgs = { yes: false, yesOff: false, help: false, version: false };
   const errors: string[] = [];
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -66,9 +68,20 @@ export function parseArgs(argv: string[]): { args: CliArgs; errors: string[] } {
         else args.sessionDir = value;
         break;
       }
+      case "--safety": {
+        const value = takeValue();
+        if (!value) errors.push(`--safety requires a mode (${SAFETY_MODES.join("|")})`);
+        else if (!(SAFETY_MODES as readonly string[]).includes(value)) {
+          errors.push(`--safety must be ${SAFETY_MODES.join("|")}`);
+        } else args.safety = value as SafetyMode;
+        break;
+      }
       case "--yes":
       case "-y":
         args.yes = true;
+        break;
+      case "--yes-off":
+        args.yesOff = true;
         break;
       case "--help":
       case "-h":
@@ -98,6 +111,8 @@ export function usage(): string {
     "  harness --resume <session-id>   continue an existing session",
     "",
     "options:",
+    "  --safety <mode>                 strict | standard | permissive | off (default: standard)",
+    "  --yes-off                       allow --safety off in non-interactive mode",
     "  --provider openai|mock          provider for this run (default: auto)",
     "  --model <name>                  model id (default: MODEL or gpt-4o-mini)",
     "  --cwd <path>                    workspace root (default: cwd)",
@@ -106,9 +121,16 @@ export function usage(): string {
     "  --version, -v                   print version",
     "  --help, -h                      print help",
     "",
+    "safety:",
+    "  config file <workspace>/harness.config.json  {\"safety\":{\"mode\":\"standard\"}}",
+    "  env  HARNESS_SAFETY=strict|standard|permissive|off",
+    "  CLI  --safety <mode>            highest priority; --resume keeps the recorded mode",
+    "  off disables approvals and path/command restrictions but keeps audit, loop,",
+    "  cost limits, safety-config immutability and subagent narrowing.",
+    "",
     "environment:",
     "  OPENAI_API_KEY, OPENAI_BASE_URL, MODEL, HARNESS_PROVIDER",
-    "  HARNESS_APPROVAL=ask|allow|deny, HARNESS_TOKEN_BUDGET, HARNESS_MAX_STEPS",
+    "  HARNESS_SAFETY, HARNESS_APPROVAL (deprecated alias), HARNESS_TOKEN_BUDGET, HARNESS_MAX_STEPS",
     "",
   ].join("\n");
 }

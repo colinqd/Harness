@@ -53,6 +53,7 @@ REPL 命令：
 | `/session` | 会话 id、日志路径、事件数、token |
 | `/history` | 最近 12 条消息预览 |
 | `/tools` | 内置工具、风险等级、说明 |
+| `/safety [mode]` | 查看或切换四档安全模式 |
 | `/approve on\|off` | 本次会话自动批准开关 |
 | `/new` | 新建会话 |
 | `/exit` | 退出（日志已落盘） |
@@ -66,9 +67,61 @@ Mock 模式下可以直接试工具循环：
 › bash echo hello
 ```
 
-写操作会触发审批（`/approve on` 或启动时 `--yes`）。
+写操作是否触发审批取决于 `safety.mode`：`standard`/`strict` 下写与执行会 ask（`/approve on` 或启动时 `--yes` 可自动批准），`permissive` 下工作区内写自动放行，`off` 不审批。
 
-## 3. 接入真实模型
+## 3. 安全边界开关（safety.mode）
+
+四档开关决定「哪些工具调用自动放行、哪些要批准、哪些直接拒绝」。默认 `standard`。
+
+| 模式 | 适合场景 | 行为 |
+| --- | --- | --- |
+| `strict` | 不可信仓库、第一次跑新项目 | 读自动；写与执行全部要批准；网络命令 deny；工作区外/凭据 deny |
+| `standard` | 日常（默认） | 读自动；工作区写与执行按规则批准；危险命令/工作区外/凭据读 deny；网络命令 ask |
+| `permissive` | 信任的仓库、批量改动 | 工作区内写与常规命令自动；凭据、工作区外、git 历史改写、破坏性删除、后台常驻仍要批准 |
+| `off` | 明确知道后果的本地自动化 | 不审批、不做路径与命令限制；仍写审计、仍受循环/成本上限、仍不能改 safety 配置、子代理仍不能提级 |
+
+完整矩阵（工具 × 四档）见 [permissions.md 第 3.1 节](../architecture/permissions.md#31-safetymode-四档矩阵)。
+
+### 配置入口与优先级
+
+从低到高：
+
+1. 配置文件 `<workspace>/harness.config.json`
+2. 环境变量 `HARNESS_SAFETY`
+3. CLI 参数 `--safety <mode>`
+
+```json
+{
+  "safety": {
+    "mode": "standard"
+  }
+}
+```
+
+```bash
+HARNESS_SAFETY=strict pnpm cli --headless "read package.json"
+pnpm cli --headless "fix the tests" --safety permissive
+pnpm cli --safety strict
+```
+
+`--resume` 默认沿用会话事件里记录的模式；只有显式 `--safety` 才能覆盖，避免改环境变量后悄悄放宽已有会话。
+
+### 启动、切换与审计
+
+- `permissive` 与 `off` 启动时在 stderr 打横幅，REPL 头部也会显示 `safety <mode>`。
+- 交互式 REPL 用 `/safety` 查看当前模式，`/safety permissive` 等切换。每次切换写 `safety_mode_changed` 事件（`from`/`to`/`source`/`at`），只进审计，不进模型上下文。
+- 非交互模式（`--headless` 或 stdin 不是 TTY）使用 `off` 必须同时给 `--yes-off`，否则启动即退出码 2：
+
+```bash
+pnpm cli --headless "run the migration" --safety off --yes-off
+```
+
+- `off` 仍保留：审计事件、`HARNESS_MAX_STEPS` / token 预算、工具不得修改 `harness.config.json` / `.harness/safety.json` / `.harness/sessions/**`、子代理模式不得高于父级。
+- 网络是**命令级策略**（`strict` deny、`standard` ask），不是内核网络隔离；`restricted-direct` 后端仍以当前用户权限运行。真正的隔离见 `docs/architecture/sandbox-backend.md`。
+
+`HARNESS_APPROVAL=ask|allow|deny` 仍可用，但只是旧版别名（`allow→permissive`、`deny→strict`、`ask→standard`）；新代码请用 `HARNESS_SAFETY`。
+
+## 4. 接入真实模型
 
 ```bash
 export OPENAI_API_KEY=sk-...
@@ -85,13 +138,15 @@ pnpm cli --headless "列出 src 下的 TypeScript 文件"
 - 没有密钥时会回退 mock 并在 stderr 警告；不要误以为在用真实模型。
 - provider 失败不会自动重试（M0），turn 直接失败并写 `error` 事件。
 
-## 4. 命令一览
+## 5. 命令一览
 
 | 命令 | 作用 |
 | --- | --- |
 | `pnpm install` | 安装 workspace 依赖 |
 | `pnpm dev` | 启动 REPL（tsx，无需先 build） |
-| `pnpm cli --headless "..."` | 单次运行；`--yes` 自动批准工具 |
+| `pnpm cli --headless "..."` | 单次运行；`--yes` 自动批准 ask 级工具 |
+| `pnpm cli --safety strict` | 用指定安全模式启动（覆盖配置/环境变量） |
+| `pnpm cli --headless "..." --safety off --yes-off` | 非交互下显式关闭审批与路径/命令限制 |
 | `pnpm cli --resume <id>` | 恢复会话并继续 |
 | `pnpm build` | `tsc -b`，输出 `packages/*/dist` |
 | `pnpm test` | vitest，全部离线 |
@@ -107,11 +162,13 @@ pnpm cli --headless "say hi"
 pnpm cli --headless "list" --yes
 pnpm cli --headless "read package.json" --provider mock
 pnpm cli --headless "bash echo hello" --yes
+pnpm cli --headless "list" --safety strict
+pnpm cli --headless "bash echo hello" --safety permissive
 ```
 
 CLI 参数完整列表见 `pnpm cli --help`。
 
-## 5. 环境变量
+## 6. 环境变量
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
@@ -119,13 +176,14 @@ CLI 参数完整列表见 `pnpm cli --help`。
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 兼容网关地址 |
 | `MODEL` / `HARNESS_MODEL` | `gpt-4o-mini` | 模型 id |
 | `HARNESS_PROVIDER` | 自动 | `openai` / `mock` |
-| `HARNESS_APPROVAL` | `ask` | `ask` / `allow` / `deny` |
+| `HARNESS_SAFETY` | `standard` | `strict` / `standard` / `permissive` / `off` |
+| `HARNESS_APPROVAL` | 未设置 | **已弃用**的旧别名：`allow→permissive`、`deny→strict`、`ask→standard` |
 | `HARNESS_MAX_STEPS` | 24 | 每个 turn 的 provider 调用上限 |
 | `HARNESS_TOKEN_BUDGET` | 64000 | 上下文估算预算 |
 | `HARNESS_TOOL_OUTPUT_LIMIT` | 12000 | 工具结果字符上限，超出落盘 |
 | `HARNESS_SESSION_DIR` | `<workspace>/.harness/sessions` | 事件日志目录 |
 
-## 6. 目录导航
+## 7. 目录导航
 
 ```
 harness/
@@ -142,7 +200,7 @@ harness/
       types.ts          消息、工具、provider 接口
     cli/src/            args / REPL / headless / 渲染
   scripts/              sandbox-poc
-  tests/                47 个离线行为测试
+  tests/                71 个离线行为测试
   docs/
     architecture/       设计文档（先读这里）
     dev/                开发指南
@@ -152,7 +210,7 @@ harness/
 
 更细的代码地图见 `docs/architecture/architecture.md` 第 6 节。
 
-## 7. 常见问题
+## 8. 常见问题
 
 **`pnpm install` 报 `Unsupported engine`**
 Node 低于 22.12。升级 Node 或使用 nvm/fnm 切换；不要用 Node 18。
@@ -164,7 +222,12 @@ Node 低于 22.12。升级 Node 或使用 nvm/fnm 切换；不要用 Node 18。
 没有 `OPENAI_API_KEY`，或显式 `--provider mock`。看 stderr 是否有回退警告。
 
 **工具调用被拒绝**
-默认 `ask` 模式：headless 没有审批人，需要 `--yes`；REPL 输入 `y`，或 `/approve on`。`deny` 模式会拒绝所有中高风险工具。
+
+先看 `safety.mode`：`standard`/`strict` 下写与执行会 ask，headless 没有审批人时需要 `--yes`，REPL 输入 `y` 或 `/approve on`；`standard` 的网络命令、`permissive` 的凭据/工作区外/git 历史改写等硬禁项也要批准；`strict` 会直接拒绝网络命令与工作区外路径。只有 `off` 不审批，但非交互下必须显式 `--yes-off`。
+
+**为什么 `--safety off` 还要 `--yes-off`**
+
+`off` 关掉审批与路径/命令限制，风险最高。非交互运行（CI、脚本、管道）必须同时给 `--yes-off`，防止环境变量或配置里的 `off` 静默生效；交互式 REPL 不需要。
 
 **bash 命令被拒绝（absolute path / parent-directory）**
 M0 的静态守卫不允许绝对路径、`..`、家目录引用。改用工作区内相对路径；这是限制，不是 bug。
@@ -178,7 +241,7 @@ M0 的静态守卫不允许绝对路径、`..`、家目录引用。改用工作�
 **测试需要网络或密钥吗**
 不需要。MockProvider 与 fake fetch 覆盖全部测试；真实 provider 只在手动运行时使用。
 
-## 8. 下一步
+## 9. 下一步
 
 - 想改代码：读 `docs/dev/conventions.md` 与 `docs/dev/testing.md`。
 - 想理解设计：读 `docs/architecture/architecture.md`，再按 `docs/README.md` 的顺序。

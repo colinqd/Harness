@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { z } from "zod";
 import type { ToolDefinition } from "../../types.js";
-import { resolveWorkspacePath, toDisplayPath } from "../path.js";
+import { resolveToolPath, toDisplayPath } from "../path.js";
 
 const input = z.object({
   path: z.string().describe("File path relative to the workspace root"),
@@ -19,7 +19,7 @@ export const readTool: ToolDefinition<ReadInput> = {
   capabilities: ["fs.read"],
   idempotent: true,
   async execute(args, ctx) {
-    const target = resolveWorkspacePath(ctx.workspace, args.path);
+    const target = resolveToolPath(ctx.workspace, args.path, ctx.safetyMode);
     if (!existsSync(target)) return { content: `file not found: ${args.path}`, isError: true };
     const stat = statSync(target);
     if (stat.isDirectory()) return { content: `not a file (directory): ${args.path}`, isError: true };

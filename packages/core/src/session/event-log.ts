@@ -1,3 +1,4 @@
+import type { SafetyMode, SafetyModeSource } from "../permissions/safety.js";
 import type { ContentBlock, Message, RiskLevel, TurnEndReason, Usage } from "../types.js";
 
 export const SESSION_FORMAT_VERSION = 1 as const;
@@ -15,6 +16,14 @@ export interface SessionStartEvent extends SessionEventBase {
   provider: string;
   model: string;
   parentId?: string;
+  safetyMode?: SafetyMode;
+}
+
+export interface SafetyModeChangedEvent extends SessionEventBase {
+  type: "safety_mode_changed";
+  from: SafetyMode | null;
+  to: SafetyMode;
+  source: SafetyModeSource;
 }
 
 export interface UserMessageEvent extends SessionEventBase {
@@ -79,6 +88,7 @@ export interface ErrorEvent extends SessionEventBase {
 
 export type SessionEvent =
   | SessionStartEvent
+  | SafetyModeChangedEvent
   | UserMessageEvent
   | AssistantMessageEvent
   | ToolResultEvent
@@ -111,6 +121,7 @@ export function parseSessionLine(line: string): SessionEvent | undefined {
   }
   switch (record.type) {
     case "session":
+    case "safety_mode_changed":
     case "user_message":
     case "assistant_message":
     case "tool_result":

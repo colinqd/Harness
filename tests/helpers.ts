@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, type HarnessConfig } from "@harness/core";
+import { loadConfig, type ConfigOverrides, type HarnessConfig } from "@harness/core";
 
 export interface TestWorkspace {
   dir: string;
@@ -17,13 +17,14 @@ export function createWorkspace(): TestWorkspace {
   };
 }
 
-export function testConfig(workspace: string, overrides: Partial<HarnessConfig> = {}): HarnessConfig {
+export function testConfig(workspace: string, overrides: ConfigOverrides = {}): HarnessConfig {
   return loadConfig({
     workspace,
     provider: "mock",
     model: "mock-1",
     systemPrompt: "test system prompt",
     approvalMode: "allow",
+    safety: { mode: "permissive" },
     maxSteps: 8,
     tokenBudget: 64_000,
     sessionDir: join(workspace, ".harness", "sessions"),

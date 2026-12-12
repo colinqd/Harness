@@ -45,7 +45,12 @@ export class Agent {
     this.context =
       options.context ??
       new ContextManager({ tokenBudget: options.config.tokenBudget });
-    this.sandbox = options.sandbox ?? new RestrictedDirectBackend({ workspace: options.config.workspace });
+    this.sandbox =
+      options.sandbox ??
+      new RestrictedDirectBackend({
+        workspace: options.config.workspace,
+        enforceCommandGuard: options.config.safety.mode !== "off",
+      });
   }
 
   private get config(): HarnessConfig {
@@ -182,6 +187,7 @@ export class Agent {
                 sessionId: session.id,
                 overflowDir,
                 sandbox: this.sandbox,
+                safetyMode: this.config.safety.mode,
                 ...(signal ? { signal } : {}),
               },
               call.id,

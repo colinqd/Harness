@@ -13,8 +13,16 @@ export { listTool } from "./builtin/list.js";
 export { readTool } from "./builtin/read.js";
 export { writeTool } from "./builtin/write.js";
 export { ToolRegistry } from "./registry.js";
-export { inspectBashCommand } from "./bash-guard.js";
-export { resolveWorkspacePath, toDisplayPath, normalizeWorkspace, isInside } from "./path.js";
+export { inspectBashCommand, touchesProtectedSafetyPath } from "./bash-guard.js";
+export {
+  assertToolWritablePath,
+  isProtectedSafetyTarget,
+  resolveToolPath,
+  resolveWorkspacePath,
+  toDisplayPath,
+  normalizeWorkspace,
+  isInside,
+} from "./path.js";
 
 export function createDefaultRegistry(options: { maxOutputChars?: number } = {}): ToolRegistry {
   const registry = new ToolRegistry(options);
