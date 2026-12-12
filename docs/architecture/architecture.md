@@ -163,10 +163,11 @@ flowchart LR
 | `packages/core/src/thread/` | Thread 事件日志、状态推导、Task/Report、三种唤醒 |
 | `packages/core/src/subagents/` | spawn_subagent、冷启动子代理、深度/并发/失败 Report |
 | `packages/core/src/crew/` | L3 Task/Report/ask/owner 契约与纯函数校验 |
+| `packages/core/src/instructions/` | L5 指令分层、glob 作用域、预算截断、技能索引 |
 | `packages/core/src/providers/` | OpenAI 兼容适配器、Mock provider |
 | `packages/cli/src/` | 参数、REPL、headless、渲染 |
 | `packages/core/src/sandbox/` | 执行后端接口、受限直跑、树回收、输出预算 |
-| `tests/` | 107 个行为测试，全部离线 |
+| `tests/` | 113 个行为测试，全部离线 |
 
 ## 7. 已知代价与下一步
 
