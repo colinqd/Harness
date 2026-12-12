@@ -94,7 +94,7 @@ export class CrewRuntime {
       ...(input.parentSession ? { parentSession: input.parentSession } : {}),
       asks: [],
       settled: new Map(),
-      owner: claimOwnership({ unitId: threadId }, `crew:${threadId}`),
+      owner: claimOwnership({ unitId: threadId }, defaultOwner(threadId)),
       failed: false,
     };
     this.records.set(threadId, record);
@@ -130,6 +130,7 @@ export class CrewRuntime {
       doneCriteria: task.done_criteria,
       ...(task.scope_out.length > 0 ? { scopeOut: task.scope_out } : {}),
       depth,
+      owner: record.owner.owner,
     });
 
     const report = await done.promise;
@@ -144,6 +145,56 @@ export class CrewRuntime {
 
   reportFor(threadId: string): CrewReport | undefined {
     return this.records.get(threadId)?.report;
+  }
+
+  ownerFor(threadId: string): string | undefined {
+    return this.records.get(threadId)?.owner.owner;
+  }
+
+  /** Rebuild asks, settlements and owners from a parent session log. */
+  recover(parentSession: Session): { threads: number; pendingAsks: number } {
+    let threads = 0;
+    for (const event of parentSession.events) {
+      switch (event.type) {
+        case "crew_spawned": {
+          const record = this.ensureRecord(event.threadId, parentSession);
+          record.owner = { unitId: event.threadId, owner: event.owner ?? defaultOwner(event.threadId) };
+          threads += 1;
+          break;
+        }
+        case "crew_report": {
+          const record = this.ensureRecord(event.threadId, parentSession);
+          record.report = event.report;
+          record.failed = event.failed === true;
+          for (const ask of event.report.asks) {
+            if (!record.asks.some((item) => item.title === ask.title)) record.asks.push(ask);
+          }
+          break;
+        }
+        case "crew_decision":
+        case "crew_ask_rejected":
+        case "crew_ask_escalated": {
+          const record = this.ensureRecord(event.threadId, parentSession);
+          record.settled.set(
+            event.askTitle,
+            event.type === "crew_decision" ? "answered" : event.type === "crew_ask_rejected" ? "rejected" : "escalated",
+          );
+          break;
+        }
+        case "crew_owner_changed": {
+          const record = this.ensureRecord(event.threadId, parentSession);
+          record.owner = { unitId: event.threadId, owner: event.to };
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    const pendingAsks = [...this.records.values()].reduce(
+      (total, record) => total + this.pendingAsks(record.threadId).length,
+      0,
+    );
+    return { threads, pendingAsks };
   }
 
   pendingAsks(threadId: string): CrewAsk[] {
@@ -229,13 +280,34 @@ export class CrewRuntime {
 
   claimOwner(threadId: string, claimant: string): CrewOwnerState {
     const record = this.require(threadId);
-    record.owner = claimOwnership(record.owner, claimant);
+    const previous = record.owner.owner;
+    const next = claimOwnership(record.owner, claimant);
+    if (next !== record.owner) {
+      this.appendParent(record, {
+        type: "crew_owner_changed",
+        threadId,
+        ...(previous ? { from: previous } : {}),
+        to: claimant,
+        by: claimant,
+        reason: "claimed",
+      });
+      record.owner = next;
+    }
     return record.owner;
   }
 
   transferOwner(threadId: string, from: string, to: string): CrewOwnerState {
     const record = this.require(threadId);
-    record.owner = transferOwnership({ state: record.owner, from, to });
+    const next = transferOwnership({ state: record.owner, from, to });
+    this.appendParent(record, {
+      type: "crew_owner_changed",
+      threadId,
+      from,
+      to,
+      by: from,
+      reason: "transferred",
+    });
+    record.owner = next;
     return record.owner;
   }
 
@@ -292,6 +364,24 @@ export class CrewRuntime {
     };
   }
 
+  private ensureRecord(threadId: string, parentSession: Session): CrewRecord {
+    const existing = this.records.get(threadId);
+    if (existing) {
+      existing.parentSession = parentSession;
+      return existing;
+    }
+    const record: CrewRecord = {
+      threadId,
+      parentSession,
+      asks: [],
+      settled: new Map(),
+      owner: { unitId: threadId, owner: defaultOwner(threadId) },
+      failed: false,
+    };
+    this.records.set(threadId, record);
+    return record;
+  }
+
   private require(threadId: string): CrewRecord {
     const record = this.records.get(threadId);
     if (!record) throw new HarnessError(`unknown crew thread: ${threadId}`, "crew_unknown_thread");
@@ -315,6 +405,10 @@ export class CrewRuntime {
     }
     record.parentSession.append(event);
   }
+}
+
+function defaultOwner(threadId: string): string {
+  return `crew:${threadId}`;
 }
 
 function toThreadTask(task: CrewTask): Task {

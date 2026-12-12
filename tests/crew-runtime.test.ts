@@ -232,6 +232,77 @@ describe("crew runtime", () => {
     expect(() => crew.assertAsksSettled(result.threadId)).not.toThrow();
   });
 
+  it("keeps an unresolved ask unresolved after a restart", async () => {
+    const crew = makeCrew(
+      new MockProvider({
+        turns: [toolTurn("raise_ask", "ask-r1", ask), textTurn("crew conclusion")],
+      }),
+    );
+    const result = await crew.spawn({ task, parentSession });
+
+    const restarted = makeCrew(new MockProvider());
+    const state = restarted.recover(parentSession);
+    expect(state).toMatchObject({ threads: 1, pendingAsks: 1 });
+    expect(restarted.pendingAsks(result.threadId)).toHaveLength(1);
+    await expect(async () => restarted.assertAsksSettled(result.threadId)).rejects.toMatchObject({
+      code: "crew_ask_unresolved",
+    });
+
+    restarted.answerAsk(result.threadId, {
+      askTitle: ask.title,
+      decision: "SQLite",
+      by: "parent",
+    });
+    expect(() => restarted.assertAsksSettled(result.threadId)).not.toThrow();
+    expect(parentSession.events.filter((event) => event.type === "crew_decision")).toHaveLength(1);
+  });
+
+  it("does not re-ask for an ask decided before the restart", async () => {
+    const crew = makeCrew(
+      new MockProvider({
+        turns: [toolTurn("raise_ask", "ask-r2", ask), textTurn("crew conclusion")],
+      }),
+    );
+    const result = await crew.spawn({ task, parentSession });
+    crew.answerAsk(result.threadId, { askTitle: ask.title, decision: "JSONL", by: "parent" });
+
+    const restarted = makeCrew(new MockProvider());
+    const state = restarted.recover(parentSession);
+    expect(state.pendingAsks).toBe(0);
+    expect(restarted.pendingAsks(result.threadId)).toHaveLength(0);
+    expect(() => restarted.assertAsksSettled(result.threadId)).not.toThrow();
+    expect(restarted.reportFor(result.threadId)?.conclusion).toBe("crew conclusion");
+  });
+
+  it("restores the original owner after a restart", async () => {
+    const crew = makeCrew(new MockProvider({ turns: [textTurn("crew conclusion")] }));
+    const result = await crew.spawn({ task, parentSession });
+
+    const restarted = makeCrew(new MockProvider());
+    restarted.recover(parentSession);
+    expect(restarted.ownerFor(result.threadId)).toBe(`crew:${result.threadId}`);
+    await expect(async () => restarted.claimOwner(result.threadId, "crew-b")).rejects.toMatchObject({
+      code: "crew_owner_conflict",
+    });
+  });
+
+  it("restores a transferred owner after a restart", async () => {
+    const crew = makeCrew(new MockProvider({ turns: [textTurn("crew conclusion")] }));
+    const result = await crew.spawn({ task, parentSession });
+    crew.transferOwner(result.threadId, `crew:${result.threadId}`, "crew-c");
+
+    const changed = parentSession.events.filter((event) => event.type === "crew_owner_changed");
+    expect(changed).toHaveLength(1);
+
+    const restarted = makeCrew(new MockProvider());
+    restarted.recover(parentSession);
+    expect(restarted.ownerFor(result.threadId)).toBe("crew-c");
+    await expect(async () => restarted.claimOwner(result.threadId, "crew-b")).rejects.toMatchObject({
+      code: "crew_owner_conflict",
+    });
+    expect(restarted.claimOwner(result.threadId, "crew-c").owner).toBe("crew-c");
+  });
+
   it("rejects a second writer on the same crew thread", async () => {
     const crew = makeCrew(new MockProvider({ turns: [textTurn("crew conclusion")] }));
     const result = await crew.spawn({ task, parentSession });

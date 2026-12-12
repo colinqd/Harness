@@ -54,6 +54,7 @@ export interface CrewSpawnedEvent extends SessionEventBase {
   doneCriteria: string[];
   scopeOut?: string[];
   depth: number;
+  owner?: string;
 }
 
 export interface CrewReportEvent extends SessionEventBase {
@@ -78,6 +79,15 @@ export interface CrewAskRejectedEvent extends SessionEventBase {
   askTitle: string;
   reason: string;
   by: "parent" | "user";
+}
+
+export interface CrewOwnerChangedEvent extends SessionEventBase {
+  type: "crew_owner_changed";
+  threadId: string;
+  from?: string;
+  to: string;
+  by?: string;
+  reason?: string;
 }
 
 export interface CrewAskEscalatedEvent extends SessionEventBase {
@@ -158,6 +168,7 @@ export type SessionEvent =
   | CrewDecisionEvent
   | CrewAskRejectedEvent
   | CrewAskEscalatedEvent
+  | CrewOwnerChangedEvent
   | UserMessageEvent
   | AssistantMessageEvent
   | ToolResultEvent
@@ -198,6 +209,7 @@ export function parseSessionLine(line: string): SessionEvent | undefined {
     case "crew_decision":
     case "crew_ask_rejected":
     case "crew_ask_escalated":
+    case "crew_owner_changed":
     case "user_message":
     case "assistant_message":
     case "tool_result":

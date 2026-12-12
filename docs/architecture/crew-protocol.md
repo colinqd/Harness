@@ -129,7 +129,7 @@ Captain 不是新的运行时对象：它是一个承担分发与决策职责的
 - `transferOwnership({ state, from, to })`：只有当前 owner 能转交；空位不能 transfer（应先 claim）；`to` 不能为空。
 - 其他角色（队长、观察者、其他船员）只读，产出 Report，不改工作区。
 
-所有权变更写 `owner_changed` 事件 `{ unitId, from, to, reason? }`，和 Report/decision 一样进日志，回放时能还原「谁在什么时候写过」。
+所有权变更写 `crew_owner_changed` 事件 `{ threadId, from?, to, by?, reason? }`，初始 owner 记在 `crew_spawned.owner`；回放时能还原「谁在什么时候写过」。
 
 为什么：两个写者同时改同一文件，冲突要到 git 合并或测试失败才暴露，代价远高于一次显式转移。代价是 owner 线程失败或超时后没人能接手，必须有人显式 transfer——超时回收和心跳同样留给执行器。
 
@@ -147,13 +147,14 @@ Captain 不是新的运行时对象：它是一个承担分发与决策职责的
   - `rejectAsk` → `crew_ask_rejected`（含 reason）；
   - `escalateAsk` → `crew_ask_escalated`（交给上层）。
   `assertAsksSettled` 在还有未结算 ask 时抛 `crew_ask_unresolved`，这就是“不许静默丢弃”的执行点。
-- **owner**：创建线程时 `claimOwnership(unitId=threadId, "crew:<threadId>")`，结束后不自动释放；`claimOwner` 换人会得到 `crew_owner_conflict`，只能 `transferOwner` 显式转交。
+- **owner**：创建线程时 `claimOwnership(unitId=threadId, "crew:<threadId>")` 并写进 `crew_spawned.owner`，结束后不自动释放；`claimOwner` / `transferOwner` 成功时写 `crew_owner_changed`，换人会得到 `crew_owner_conflict`，只能显式转交。
+- **重启恢复**：`CrewRuntime.recover(parentSession)` 扫父日志的 `crew_spawned` / `crew_report` / `crew_decision` / `crew_ask_rejected` / `crew_ask_escalated` / `crew_owner_changed`，重建 asks、结算状态与 owner；重启后 `assertAsksSettled` 与 `pendingAsks` 的判断和重启前一致。
 - **失败语义**：provider 抛错或 turn 非 `completed` 时返回失败 Report（`conclusion: "crew thread failed: ..."`，`needs_parent` 带原因），父拿到 `isError: true` 的 tool result 与 `crew_report.failed`。
 
-代价与缺口：结算状态（哪些 ask 已答/已拒）只在 `CrewRuntime` 内存里，进程重启后事件还在父日志但 `pendingAsks` 会忘；crew 线程用独立工作区，父要访问产物得走 `artifacts` 路径；没有 UI，所以 ask 只能由上层代码或队长 agent 处理。
+代价与缺口：恢复依赖父会话日志，换一个父会话就重建不出原来的 crew；crew 线程用独立工作区，父要访问产物得走 `artifacts` 路径；没有 UI，ask 只能由上层代码或队长 agent 处理。
 
 ## 7. 边界与下一步
 
 - 已接工具层，但没接 CLI：`spawn_crew_thread` 只注册给调用方（队长 agent 或库使用者）。
-- 未定：ask 超时、owner 过期回收、结算状态持久化、队长自身的执行器、跨机器信任模型。
-- `owner_changed` 事件仍只在协议里，代码用 `claimOwner` / `transferOwner` 改内存状态，没有写事件；接持久化时补。
+- 未定：ask 超时、owner 过期回收、队长自身的执行器、跨机器信任模型。
+- 恢复只覆盖父会话里出现过的 crew；crew 线程自己的日志还没有接回放。
