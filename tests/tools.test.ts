@@ -93,7 +93,7 @@ describe("built-in tools", () => {
     expect(result.content).toContain("exit code: 0");
     expect(result.content).toContain("hello");
 
-    const cwd = await registry.execute("bash", { command: "node -p process.cwd()" }, ctx, "c11");
+    const cwd = await registry.execute("bash", { command: 'node -p "process.cwd()"' }, ctx, "c11");
     expect(cwd.isError).toBeFalsy();
     expect(cwd.content.toLowerCase()).toContain(workspace.dir.toLowerCase());
   });
