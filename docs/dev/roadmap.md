@@ -1,6 +1,6 @@
 # 路线图
 
-> 版本按里程碑推进，每个里程碑必须有可运行的验收，而不是功能清单。当前：**M0 已完成**。
+> 版本按里程碑推进，每个里程碑必须有可运行的验收，而不是功能清单。当前：**M0 / M0.5 已完成**。
 
 ## M0 — 可运行骨架（已完成，2026-12-12）
 
@@ -28,6 +28,29 @@ pnpm cli --headless "say hi"
 
 **已知缺口**：bash 不是沙箱；无流式；无重试；无 tokenizer；REPL 无历史重绘；无插件/子代理。
 
+## M0.5 — 执行后端（已完成，2026-12-12）
+
+**目标**：把 bash 从直接 `spawn` 收敛到可插拔的 `SandboxBackend`；在无法安装 Docker/WSL2 的 Windows 10 1809 上给出诚实的受限直跑实现。
+
+**已交付**：
+
+- `SandboxBackend` 接口：`exec` + capabilities + `enforcement`（full/partial/none）+ `networkEnforced`。
+- `RestrictedDirectBackend`：workspace/cwd realpath、静态命令守卫、`taskkill /T /F` 进程树回收、64 KiB 输出截断 + 完整落盘、UTF-8 边界截断、env 白名单、AbortSignal。
+- bash 工具改走 `ctx.sandbox`；Agent 默认注入受限直跑后端。
+- `tests/sandbox.test.ts` 6 个断言 + `scripts/sandbox-poc.ts` 四场景 PoC。
+- `docs/architecture/sandbox-backend.md`、`docs/decisions/ADR-0005-sandbox-backend.md`。
+
+**验收命令**：
+
+```bash
+pnpm sandbox:poc
+pnpm test   # 47 tests
+```
+
+**边界**：`enforcement: partial`，没有文件系统/网络/内核隔离；解释器可绕过静态守卫，守护进程可能脱离进程树。硬隔离在 Linux/CI（bwrap/容器）与 Windows Job Object 后端，属于 M2。
+
+**风险**：`taskkill` 平台差异/权限；env 白名单可能破坏依赖代理变量的命令；overflow 目录增长需要清理。
+
 ## M1 — 可用性（下一个）
 
 **目标**：让日常使用不别扭，错误可恢复。
@@ -47,7 +70,7 @@ pnpm cli --headless "say hi"
 
 **目标**：把“权限边界”升级为“安全边界”，并允许只读并发。
 
-- bash 沙箱后端：Windows Job Object + 低权限账户（或容器）；Linux landlock/namespace；能力声明与降级。
+- 在既有 `SandboxBackend` 上增加 OS 后端：Linux bwrap/容器、Windows Job Object/ACL；上报 full/partial；请求硬隔离但不可用即 deny。
 - 权限规则持久化 + 审计 sink；审批超时策略；会话级信任。
 - 只读工具并行；写工具/ bash 串行；事件顺序稳定。
 - 工作区快照：fork/回放可复现文件状态；overflow 清理策略。

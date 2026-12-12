@@ -81,7 +81,7 @@ interface AuthorizeResult {
 
 为什么 `deny` 模式仍允许读：它表达的是“不允许有副作用的操作”，不是“完全禁用工具”。如果用户要完全禁用，应该不注册工具；M1 的规则文件会支持 `deny: ["*"]`。
 
-为什么 bash 永远 ask（即使命令看起来无害）：静态检查无法证明安全，权限层不能假装能。报告里 dsh 的 `workspace-write + ask` 预设能免问，是因为它**先有 OS 沙箱**；harness M0 没有沙箱，所以不能把“在工作区内”当作安全证明。
+为什么 bash 永远 ask（即使命令看起来无害）：静态检查无法证明安全，权限层不能假装能。报告里 dsh 的 `workspace-write + ask` 预设能免问，是因为它**先有 OS 沙箱**；harness M0.5 只有 `restricted-direct`（进程/策略边界），没有 OS 沙箱，所以不能把“在工作区内”当作安全证明。
 
 为什么凭据读是 deny 而不是 ask：密钥一旦进入 transcript 就收不回（报告引用的 Capy 文档明确“没有输出脱敏”）。误报的代价是用户改一次命令；漏报的代价是凭据泄露，不对称。
 
@@ -167,7 +167,7 @@ flowchart TB
 必须明确：
 
 - 模型输出是**不可信输入**。工具参数可能包含路径穿越、命令注入、超长内容。
-- 权限层是**策略边界**，不是**安全边界**。M0 的 bash 仍以用户权限运行，静态检查只能防常见错误。
+- 权限层是**策略边界**，不是**安全边界**。M0.5 的 bash 仍以用户权限运行；`SandboxBackend` 的 restricted-direct 只做进程/策略控制，不能防解释器绕过。
 - 真正的安全边界需要操作系统级隔离：独立低权限账户、Job Object / cgroup、只读挂载、网络策略。这是 M2 的验收项，不是 M0 的隐含承诺。
 - 出网没有默认关闭：bash 是 high risk，默认需要审批；`--yes` 会放行 `curl`。M2 增加网络策略前，不要把 `--yes` 用在不可信仓库上。
 
@@ -194,7 +194,7 @@ flowchart TB
 | 2 | 会话级信任 | 一次性 / 同类（命令前缀）/ 会话内三级，默认一次性，记住规则要显示原文 | M0 **只做一次性**；`--yes` 与 `/approve on` 是会话级粗开关，明确标为高风险，不伪装成“同类记忆”；M1 在规则文件上实现三级 scope，并在审批 UI 显示将要记住的规则 | ⚠️ 部分 |
 | 3 | 规则格式 | `{version, defaults:{action:ask}, rules:[{id,match,action}]}`；deny > ask > allow；无匹配 ask | M0 硬编码规则集，`ruleId` 命名与报告对齐；M1 加载 `.harness/permissions.json`，采用报告的三元组结构与优先级 | ⚠️ 硬编码 |
 | 4 | 审计字段 | 时间、会话、工具、规范化参数、决策、规则 id、理由、审批者；asked/decided 成对 | `permission_asked` + `permission` 成对；含 seq/at/会话文件/tool/callId/risk/target/decision/ruleId/approver/reason/allowed。不存完整 input；target 是摘要 | ✅ M0（参数摘要为折中） |
-| 5 | 沙箱后端 | OS 沙箱（Seatbelt/bwrap/Landlock/ACL）→ 容器 → VM；必须上报 full/partial | M0 **没有沙箱**，文档与 CLI 都不暗示它是；M2 引入 `SandboxBackend`，模式 `read-only`/`workspace-write`/`danger-full-access`，强制等级 `full`/`partial`，请求沙箱但不可用即 deny | ❌ M2 |
+| 5 | 沙箱后端 | OS 沙箱（Seatbelt/bwrap/Landlock/ACL）→ 容器 → VM；必须上报 full/partial | M0.5 已有 `SandboxBackend` 接口 + `RestrictedDirectBackend`（partial，network none）；硬隔离（bwrap/容器/Job Object）在 Linux/CI 与 M2 落地；请求硬隔离但后端不可用即 deny | ⚠️ 接口已实现，硬隔离 M2 |
 | 6 | 审批超时 | 超时按拒绝；无人值守一律拒绝 | headless 无审批人 → deny；REPL 60s 超时 → deny 并写 stderr；`--yes` 显式放行不受超时影响；engine 级超时 M1 下移 | ✅ M0（CLI 层） |
 | 7 | 子代理继承 | 默认继承且只能收窄；deny 随会话传播；单独限并发与预算 | M0 无子代理；M4 按此实现：父 policy 是基线，子只能把 allow 降为 ask/deny，不能反向；`--yes` 不自动传给子代理；审计带 parentSessionId | 🚧 M4 |
 
@@ -204,7 +204,7 @@ flowchart TB
 | --- | --- | --- |
 | 意图层 | 计划先行、删除清单 | 无 plan；用户直接下指令 |
 | 工具契约层 | 能力声明、schema、路径限定 | ✅ `risk`/`capabilities`/`zod`/工作区路径守卫 |
-| 执行环境层 | OS 沙箱/容器/VM、只读挂载、断网 | ❌ 无；bash 以用户权限运行 |
+| 执行环境层 | OS 沙箱/容器/VM、只读挂载、断网 | ⚠️ `restricted-direct`（partial）；无 OS 隔离/断网 |
 | 数据边界层 | 凭据 deny、出网白名单、日志脱敏 | ⚠️ 凭据读/命令引用 deny；无出网策略、无输出脱敏 |
 | 变更发布层 | git/PR/review/回滚 | 不在 harness 内；git 历史改写与 force push 已 deny |
 
@@ -219,7 +219,7 @@ flowchart TB
 | 依赖安装 | ask | high risk → ask（未专门识别） | 结果一致；M1 规则文件用命令前缀显式表达 |
 | 规则文件 | 报告示例是 policy.yaml | 硬编码；M1 用 `.harness/permissions.json`，结构相同 | 与现有 JSON 配置一致；`ruleId` 已按报告命名，迁移时不用改日志字段 |
 | 审批 UI | 展示路径/命令/影响范围 | 展示工具 + input JSON + risk/reason | 没有 diff/影响分析；M2 |
-| 沙箱 | OS 沙箱/容器 | 无 | M2；M0 明确不是安全边界 |
+| 沙箱 | OS 沙箱/容器 | 接口 + 受限直跑（partial） | 硬隔离 M2；M0.5 明确不是安全边界 |
 
 ### 9.4 报告“M0 必做 10 条”核对
 
@@ -232,13 +232,13 @@ flowchart TB
 | 5 | 递归删除、mkfs、dd deny | ✅ bash 静态规则 |
 | 6 | force push、历史改写 deny | ✅ `-f`/`--force`（保留 `--force-with-lease`）、`reset --hard`、`filter-branch`、`rebase --root` |
 | 7 | 出网默认关/白名单 | ❌ 无网络策略 |
-| 8 | 执行环境层 OS 沙箱/容器 | ❌ M2 |
+| 8 | 执行环境层 OS 沙箱/容器 | ⚠️ 接口 + restricted-direct；无 OS 沙箱 |
 | 9 | 审批展示路径/命令/影响，超时拒绝 | ⚠️ 展示工具+参数，60s 超时；无影响分析/diff |
 | 10 | 决策与审批成对写日志 | ✅ `permission_asked` + `permission` |
 
 ## 10. 演进
 
 - **M1**：规则文件（`.harness/permissions.json`）采用报告结构；三级会话信任；engine 级审批超时；凭据 write/glob 覆盖；出网域名白名单。
-- **M2**：`SandboxBackend`（模式 + full/partial 上报）；OS 后端（Windows Job Object/ACL、Linux landlock/bwrap、macOS Seatbelt）→ 容器；additional roots 的越界写降为 ask；网络命名空间。
+- **M2**：在既有 `SandboxBackend` 上增加 OS 后端（Linux bwrap/容器、Windows Job Object/ACL、macOS Seatbelt），上报 full/partial；additional roots 的越界写降为 ask；网络命名空间。
 - **M3**：工具输出脱敏（API key 正则、高熵字符串）；审批 UI 抽象成事件，支持 Web/IDE；审计 sink fail-closed。
 - **M4**：子代理权限继承（只能收窄）、预算、parentSessionId 关联。

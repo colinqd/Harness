@@ -2,6 +2,8 @@ import { join } from "node:path";
 import type { HarnessConfig } from "../config.js";
 import { ContextManager } from "../context/manager.js";
 import type { PermissionEngine } from "../permissions/engine.js";
+import { RestrictedDirectBackend } from "../sandbox/restricted-direct.js";
+import type { SandboxBackend } from "../sandbox/types.js";
 import type { Session } from "../session/store.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type {
@@ -22,6 +24,7 @@ export interface AgentOptions {
   permissions: PermissionEngine;
   session: Session;
   context?: ContextManager;
+  sandbox?: SandboxBackend;
   onEvent?: (event: AgentEvent) => void;
 }
 
@@ -35,12 +38,14 @@ export interface TurnResult {
 
 export class Agent {
   private readonly context: ContextManager;
+  private readonly sandbox: SandboxBackend;
   private lastDropped = 0;
 
   constructor(private readonly options: AgentOptions) {
     this.context =
       options.context ??
       new ContextManager({ tokenBudget: options.config.tokenBudget });
+    this.sandbox = options.sandbox ?? new RestrictedDirectBackend({ workspace: options.config.workspace });
   }
 
   private get config(): HarnessConfig {
@@ -172,7 +177,13 @@ export class Agent {
             result = await tools.execute(
               call.name,
               call.input,
-              { workspace: this.config.workspace, sessionId: session.id, overflowDir, ...(signal ? { signal } : {}) },
+              {
+                workspace: this.config.workspace,
+                sessionId: session.id,
+                overflowDir,
+                sandbox: this.sandbox,
+                ...(signal ? { signal } : {}),
+              },
               call.id,
             );
             result.metadata = { ...result.metadata, durationMs: Date.now() - startedAt };

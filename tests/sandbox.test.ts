@@ -1,0 +1,154 @@
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  PathEscapeError,
+  RestrictedDirectBackend,
+  createDefaultRegistry,
+  resolveWorkspacePath,
+  truncateUtf8,
+} from "@harness/core";
+import { createWorkspace, type TestWorkspace } from "./helpers.js";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+describe("restricted direct sandbox backend", () => {
+  let workspace: TestWorkspace;
+  let outside: TestWorkspace;
+  let backend: RestrictedDirectBackend;
+
+  beforeEach(() => {
+    workspace = createWorkspace();
+    outside = createWorkspace();
+    backend = new RestrictedDirectBackend({ workspace: workspace.dir });
+  });
+
+  afterEach(() => {
+    workspace.cleanup();
+    outside.cleanup();
+  });
+
+  it("rejects writes outside the workspace and cwd escapes", async () => {
+    await expect(backend.exec({ command: "echo x > ../outside.txt" })).rejects.toMatchObject({
+      code: "sandbox_violation",
+    });
+    expect(existsSync(join(workspace.dir, "..", "outside.txt"))).toBe(false);
+
+    await expect(backend.exec({ command: "echo hi", cwd: outside.dir })).rejects.toBeInstanceOf(PathEscapeError);
+
+    const registry = createDefaultRegistry();
+    const ctx = {
+      workspace: workspace.dir,
+      sessionId: "sandbox",
+      overflowDir: join(workspace.dir, ".harness", "overflow", "sandbox"),
+    };
+    const toolResult = await registry.execute("bash", { command: "echo x > ../outside.txt" }, ctx, "outside-write");
+    expect(toolResult.isError).toBe(true);
+    expect(toolResult.content).toContain("parent-directory");
+    expect(existsSync(join(workspace.dir, "..", "outside.txt"))).toBe(false);
+  });
+
+  it("kills the whole process tree on timeout and leaves no child behind", async () => {
+    writeFileSync(
+      join(workspace.dir, "loop.js"),
+      "require('node:fs').writeFileSync('pid.txt', String(process.pid)); setInterval(() => {}, 1000);",
+    );
+    const result = await backend.exec({
+      command: "node loop.js",
+      timeoutMs: 1_500,
+      overflowDir: join(workspace.dir, ".harness", "overflow", "sandbox"),
+      label: "timeout",
+    });
+
+    expect(result.timedOut).toBe(true);
+    expect(result.killedTree).toBe(true);
+    expect(result.durationMs).toBeGreaterThanOrEqual(1_000);
+    const childPid = Number(readFileSync(join(workspace.dir, "pid.txt"), "utf8"));
+    expect(childPid).toBeGreaterThan(0);
+    await sleep(500);
+    expect(isPidAlive(childPid)).toBe(false);
+    expect(result.pid).toBeDefined();
+    expect(isPidAlive(result.pid!)).toBe(false);
+  });
+
+  it("truncates 100KB+ Chinese output at a UTF-8 boundary and spills the full bytes", async () => {
+    const payload = "中文测试";
+    writeFileSync(join(workspace.dir, "big.js"), `process.stdout.write("${payload}".repeat(12000));`);
+    const result = await backend.exec({
+      command: "node big.js",
+      timeoutMs: 10_000,
+      overflowDir: join(workspace.dir, ".harness", "overflow", "sandbox"),
+      label: "big-output",
+    });
+
+    expect(result.truncated).toBe(true);
+    expect(result.stdout).toContain(payload);
+    expect(result.stdout.includes("\uFFFD")).toBe(false);
+    expect(result.stdout.length).toBeLessThan(70_000);
+    expect(result.spillPaths.stdout).toBeDefined();
+    const full = readFileSync(result.spillPaths.stdout!);
+    expect(full.length).toBeGreaterThan(100_000);
+    expect(full.toString("utf8")).toBe(payload.repeat(12_000));
+    expect(result.networkEnforced).toBe(false);
+
+    const boundary = Buffer.from("中中");
+    expect(truncateUtf8(boundary, 4)).toBe("中");
+    expect(truncateUtf8(boundary, 4)).not.toContain("\uFFFD");
+  });
+
+  it("normalizes .. and realpaths symlinked directories", async () => {
+    mkdirSync(join(workspace.dir, "sub"));
+    writeFileSync(join(workspace.dir, "inside.txt"), "inside");
+    expect(resolveWorkspacePath(workspace.dir, "sub/../inside.txt")).toBe(join(workspace.dir, "inside.txt"));
+    expect(() => resolveWorkspacePath(workspace.dir, "../outside.txt")).toThrow(PathEscapeError);
+
+    writeFileSync(join(outside.dir, "secret.txt"), "secret");
+    const link = join(workspace.dir, "link");
+    symlinkSync(outside.dir, link, "junction");
+    expect(() => resolveWorkspacePath(workspace.dir, "link/secret.txt")).toThrow(PathEscapeError);
+    await expect(backend.exec({ command: "echo hi", cwd: "link" })).rejects.toBeInstanceOf(PathEscapeError);
+  });
+
+  it("does not inherit secrets from the parent environment", async () => {
+    const key = "HARNESS_TEST_SECRET";
+    process.env[key] = "top-secret";
+    try {
+      const result = await backend.exec({
+        command: `node -p process.env.${key}`,
+        timeoutMs: 10_000,
+      });
+      expect(result.stdout.trim()).toBe("undefined");
+      expect(result.stdout).not.toContain("top-secret");
+      expect(result.exitCode).toBe(0);
+    } finally {
+      delete process.env[key];
+    }
+  });
+
+  it("aborts on AbortSignal and kills the tree", async () => {
+    writeFileSync(
+      join(workspace.dir, "loop.js"),
+      "require('node:fs').writeFileSync('pid.txt', String(process.pid)); setInterval(() => {}, 1000);",
+    );
+    const controller = new AbortController();
+    const pending = backend.exec({ command: "node loop.js", timeoutMs: 10_000, signal: controller.signal });
+    await sleep(800);
+    controller.abort();
+    const result = await pending;
+
+    expect(result.aborted).toBe(true);
+    expect(result.killedTree).toBe(true);
+    const childPid = Number(readFileSync(join(workspace.dir, "pid.txt"), "utf8"));
+    await sleep(500);
+    expect(isPidAlive(childPid)).toBe(false);
+  });
+});

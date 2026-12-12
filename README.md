@@ -1,9 +1,9 @@
 # harness
 
-本地优先的终端编码代理骨架：**一次请求 → 模型 → 工具 → 权限 → 可恢复的事件日志**。M0 用 TypeScript + Node 24 + pnpm workspace 实现，目标是先把“可信的一轮”跑通，再逐步加流式、沙箱、扩展与编排。
+本地优先的终端编码代理骨架：**一次请求 → 模型 → 工具 → 权限 → 可恢复的事件日志**。M0/M0.5 用 TypeScript + Node 24 + pnpm workspace 实现，目标是先把“可信的一轮”和“可控的执行后端”跑通，再逐步加流式、硬隔离、扩展与编排。
 
-- 当前里程碑：**M0（可运行骨架）**
-- 测试：41 个离线测试，不需要网络或 API key
+- 当前里程碑：**M0（骨架）/ M0.5（执行后端）**
+- 测试：47 个离线测试，不需要网络或 API key
 - 运行时依赖：仅 `zod`
 - 文档：[docs/README.md](docs/README.md)
 
@@ -23,7 +23,7 @@ pnpm dev
 ```
 
 ```
-harness 0.1.0 | M0
+harness 0.1.0 | M0.5
 session  20261212-120155-52b364
 provider mock (mock-1)
 workspace D:\Prog\harness\harness
@@ -51,12 +51,13 @@ pnpm cli --headless "列出 src 下的 TypeScript 文件"
 | 工具：read / write / edit / list / glob / bash | ✅ |
 | 路径守卫（工作区边界、符号链接、绝对路径） | ✅ |
 | bash 静态守卫（cwd 固定、拒绝绝对路径、父目录穿越、破坏性命令） | ✅（不是沙箱） |
+| SandboxBackend：realpath / taskkill 树回收 / 64KB 落盘 / env 白名单 | ✅ restricted-direct（partial） |
 | 权限：allow / ask / deny、审批接口、审计事件 | ✅ |
 | 会话：append-only JSONL、恢复、fork、token 用量 | ✅ |
 | 上下文：token 预算、微压缩、阈值压缩、大输出落盘 | ✅ |
 | Provider：OpenAI 兼容、Mock、无密钥回退 | ✅ |
 | CLI：REPL、headless、`--resume`、`--yes` | ✅ |
-| 流式 / 重试 / 沙箱 / hook / 子代理 / 评测 | 🚧 见路线图 |
+| 流式 / 重试 / OS 沙箱 / hook / 子代理 / 评测 | 🚧 见路线图 |
 
 ## 架构一图
 
@@ -69,6 +70,7 @@ flowchart LR
   AGENT --> SESS["Session\nJSONL 事件"]
   AGENT --> PROV["Provider\nOpenAI / Mock"]
   REG --> TOOLS["read/write/edit/list/glob/bash"]
+  AGENT --> SBOX["SandboxBackend\nrestricted-direct"]
   SESS --> FS[".harness/sessions + overflow"]
 ```
 
@@ -88,6 +90,7 @@ flowchart LR
 | `pnpm cli --resume <id>` | 恢复会话 |
 | `pnpm build` | `tsc -b` |
 | `pnpm test` | vitest，全离线 |
+| `pnpm sandbox:poc` | 四条执行后端场景（越界/树回收/中文截断/路径） |
 | `pnpm typecheck` | 源码 + 测试类型检查 |
 | `pnpm check` | typecheck + test |
 
@@ -102,24 +105,26 @@ flowchart LR
 - [权限与审批](docs/architecture/permissions.md)
 - [会话与轨迹](docs/architecture/session-and-trajectory.md)
 - [Provider](docs/architecture/providers.md)
+- [执行后端与沙箱](docs/architecture/sandbox-backend.md)
 - [快速开始](docs/dev/getting-started.md) · [工程约定](docs/dev/conventions.md) · [测试](docs/dev/testing.md) · [路线图](docs/dev/roadmap.md)
-- [ADR-0001 语言与运行时](docs/decisions/ADR-0001-language-and-runtime.md) · [ADR-0002 事件溯源](docs/decisions/ADR-0002-event-sourced-session.md) · [ADR-0003 权限模型](docs/decisions/ADR-0003-permission-model.md) · [ADR-0004 包与扩展边界](docs/decisions/ADR-0004-package-and-extension-boundary.md)
+- [ADR-0001 语言与运行时](docs/decisions/ADR-0001-language-and-runtime.md) · [ADR-0002 事件溯源](docs/decisions/ADR-0002-event-sourced-session.md) · [ADR-0003 权限模型](docs/decisions/ADR-0003-permission-model.md) · [ADR-0004 包与扩展边界](docs/decisions/ADR-0004-package-and-extension-boundary.md) · [ADR-0005 执行后端](docs/decisions/ADR-0005-sandbox-backend.md)
 
 ## 仓库结构
 
 ```
 packages/
-  core/    agent, context, permissions, providers, session, tools, config
+  core/    agent, context, permissions, providers, sandbox, session, tools, config
   cli/     args, REPL, headless, rendering
-tests/     41 个离线行为测试
+scripts/   sandbox-poc
+tests/     47 个离线行为测试
 docs/      architecture / dev / decisions
 ```
 
-## M0 的边界
+## M0/M0.5 的边界
 
-M0 证明的是“循环与记录可信”，不是“功能齐全”：
+M0 证明的是“循环与记录可信”，M0.5 证明的是“执行后端可替换、进程可控”，都不是“功能齐全”：
 
-- bash 只做静态检查，不能替代沙箱；真实隔离在 M2。
+- bash 走受限直跑后端：realpath/树回收/输出预算/env 白名单，但**不是安全沙箱**；真实隔离在 M2（Linux bwrap/容器、Windows Job Object）。
 - 没有流式、重试、多 provider 路由；provider 失败即 turn 失败。
 - 没有 hook、插件、技能包；扩展需要编译期注册。
 - 没有子代理、并行工具、任务计划；M4 设计见文档。

@@ -1,4 +1,5 @@
 import type { ZodType } from "zod";
+import type { SandboxBackend } from "./sandbox/types.js";
 
 export type RiskLevel = "low" | "medium" | "high";
 
@@ -61,6 +62,8 @@ export interface ToolContext {
   sessionId: string;
   overflowDir: string;
   signal?: AbortSignal;
+  /** Execution backend; bash falls back to restricted-direct when absent. */
+  sandbox?: SandboxBackend;
 }
 
 export interface ToolDefinition<Input = unknown> {

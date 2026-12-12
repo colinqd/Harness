@@ -5,7 +5,7 @@
 - **离线**：`pnpm test` 不访问网络、不需要 API key、不读写用户真实目录。
 - **行为优先**：断言“发生了什么”（事件、文件、退出码），不只断言最终字符串。
 - **确定性**：MockProvider 脚本化；时间/随机 id 不作为断言目标；临时目录隔离。
-- **快**：当前 41 个测试通常 5–20 秒（冷启动更慢）；bash 测试是主要耗时，避免 sleep。
+- **快**：当前 47 个测试通常 8–25 秒（冷启动更慢）；bash 测试是主要耗时，避免 sleep。
 
 ## 2. 测试分层
 
@@ -13,6 +13,7 @@
 | --- | --- | --- |
 | 纯函数/策略 | `tests/context.test.ts`、`tests/permissions.test.ts` | 预算、压缩、allow/ask/deny |
 | 工具集成 | `tests/tools.test.ts` | 文件读写、glob、bash、越界、截断 |
+| 执行后端 | `tests/sandbox.test.ts` | realpath、taskkill 树回收、AbortSignal、64KB 中文截断、env 白名单 |
 | 会话 | `tests/session.test.ts` | append、恢复、损坏行、fork、id 校验 |
 | Agent 循环 | `tests/agent.test.ts` | 工具回传、拒绝、未知工具、maxSteps、中断、恢复 |
 | Provider | `tests/openai-provider.test.ts` | 请求映射、响应解析、HTTP 错误 |
@@ -84,7 +85,15 @@ const provider = new OpenAIProvider({ baseUrl, apiKey: "test", model: "m", fetch
 - 长路径/空格路径：临时目录可能包含短名；用 `realpath` 归一。
 - CI 上 Linux 与 Windows 行为差异：bash 测试只断言与平台无关的输出（`echo hello`、`node -p`）。
 
-## 8. 录制-回放（M5）
+## 8. 执行后端测试
+
+- `pnpm sandbox:poc` 是可读的 PoC；`tests/sandbox.test.ts` 是自动化断言，二者都真跑进程。
+- 超时用例会启动一个写 PID 后死循环的 Node 子进程，断言 shell 与 node PID 都已消失；Windows 用 `taskkill /T /F`，测试不要 mock 这部分。
+- 中文截断用例生成 144KB 输出，断言返回内容没有 `�`、spill 文件字节完整。
+- junction/符号链接用例在 Windows 用 `symlinkSync(..., "junction")`；如果 CI 用户没有权限，应在 Linux job 用 `symlink` 覆盖同类断言。
+- 这些测试会短暂占用 CPU（约 4–5 秒），不要放进 watch 模式的快速环路。
+
+## 9. 录制-回放（M5）
 
 目标：把一次真实轨迹变成可重复的测试。
 
@@ -95,7 +104,7 @@ const provider = new OpenAIProvider({ baseUrl, apiKey: "test", model: "m", fetch
 
 风险：真实模型轨迹含有不确定性；只用于“工具/权限回归”，不用于“模型能力评测”。
 
-## 9. 评测（M5）
+## 10. 评测（M5）
 
 结构：
 
@@ -115,7 +124,7 @@ HARNESS_EVAL_PROVIDER=openai pnpm eval -- --max-cost 2
 
 断言分级：硬断言（turnEnd、文件内容、工具必须出现）失败即失败；软断言（步数、token、文本相似度）只报告。
 
-## 10. CI 建议
+## 11. CI 建议
 
 ```bash
 pnpm install --frozen-lockfile

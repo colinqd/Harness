@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Node.js | **24 LTS 推荐**，最低 22.12 | 依赖 `node:fs.globSync`、内置 fetch；仓库在 24.24.0 上验证 |
 | pnpm | 10.x | workspace 与 `workspace:*` 协议 |
-| 操作系统 | Windows 10/11、macOS、Linux | 路径守卫针对 Windows 盘符做了处理；bash 工具在 Windows 用 `cmd.exe` |
+| 操作系统 | Windows 10/11、macOS、Linux | Windows 10 1809 可用（受限直跑）；OS 级沙箱仅在 Linux/CI 计划 |
 
 如果 `pnpm` 不在 PATH：
 
@@ -98,6 +98,7 @@ pnpm cli --headless "列出 src 下的 TypeScript 文件"
 | `pnpm test:watch` | 监听模式 |
 | `pnpm typecheck` | 源码 + 测试类型检查 |
 | `pnpm check` | typecheck + test |
+| `pnpm sandbox:poc` | 执行后端四场景 PoC（越界/树回收/中文截断/路径） |
 
 headless 示例：
 
@@ -134,12 +135,14 @@ harness/
       context/          token 预算与压缩
       permissions/      策略、审批、审计
       providers/        OpenAI / Mock
+      sandbox/          SandboxBackend、受限直跑、树回收
       session/          JSONL 事件、恢复、fork
       tools/            注册表、路径/命令守卫、内置工具
       config.ts         环境变量与默认值
       types.ts          消息、工具、provider 接口
     cli/src/            args / REPL / headless / 渲染
-  tests/                41 个离线行为测试
+  scripts/              sandbox-poc
+  tests/                47 个离线行为测试
   docs/
     architecture/       设计文档（先读这里）
     dev/                开发指南

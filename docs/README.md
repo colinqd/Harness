@@ -19,6 +19,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 3. [permissions](architecture/permissions.md) — 策略、审批、审计、信任边界。
 4. [session-and-trajectory](architecture/session-and-trajectory.md) — 事件模型、恢复、回放、fork。
 5. [providers](architecture/providers.md) — 适配器、格式差异、流式与降级。
+6. [sandbox-backend](architecture/sandbox-backend.md) — 执行后端、三条沙箱路径、Windows 边界。
 
 ### 想扩展或规划
 
@@ -35,6 +36,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 - [ADR-0002](decisions/ADR-0002-event-sourced-session.md) — 事件溯源会话。
 - [ADR-0003](decisions/ADR-0003-permission-model.md) — 权限模型。
 - [ADR-0004](decisions/ADR-0004-package-and-extension-boundary.md) — 包与扩展边界。
+- [ADR-0005](decisions/ADR-0005-sandbox-backend.md) — 执行后端与沙箱选型。
 
 ## 文档状态
 
@@ -46,14 +48,15 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 | permissions | ✅ 已按报告对齐 | guardrails-report 的 7 个结论见第 9 节 |
 | session-and-trajectory | ✅ 已实现 | JSONL、恢复、fork |
 | providers | ✅ 部分 | OpenAI 兼容已实现；流式/重试为 M1 设计 |
+| sandbox-backend | ✅ M0.5 | SandboxBackend + restricted-direct；硬隔离 M2 |
 | extensions | 🧭 设计 | 静态扩展已实现；hook/插件未实现 |
 | orchestration | 🚧 计划 | M4 |
 | observability-and-eval | 🚧 计划 | M5 |
 | getting-started | ✅ 可用 | 命令已在 Node 24.24.0 上验证 |
 | conventions | ✅ 可用 | 团队约定 |
 | roadmap | 🧭 计划 | 随实现更新 |
-| testing | ✅ 可用 | 41 个离线测试 |
-| ADR 0001–0004 | ✅ 已接受 | 决策与代价 |
+| testing | ✅ 可用 | 47 个离线测试 |
+| ADR 0001–0005 | ✅ 已接受 | 决策与代价 |
 
 标记含义：✅ 与代码一致；🧭 有设计、部分实现；🚧 只有计划，不要按它写代码。
 
@@ -71,7 +74,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 ```
 docs/
   README.md                 本文件
-  architecture/             架构设计（9 篇）
+  architecture/             架构设计（10 篇）
   dev/                      开发指南（4 篇）
   decisions/                ADR（4 篇）
   reference/                外部参考调研（由其他线程维护，不属于本目录的作者范围）

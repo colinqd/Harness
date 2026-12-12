@@ -10,5 +10,5 @@
       "@harness/cli/args": ["./packages/cli/src/args.ts"]
     }
   },
-  "include": ["tests/**/*.ts", "packages/*/src/**/*.ts", "vitest.config.ts"]
+  "include": ["tests/**/*.ts", "scripts/**/*.ts", "packages/*/src/**/*.ts", "vitest.config.ts"]
 }

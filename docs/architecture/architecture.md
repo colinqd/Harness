@@ -1,6 +1,6 @@
 # 总体架构
 
-> 状态：M0（可运行骨架）。本文描述当前代码的真实分层，以及有意留到后续里程碑的部分。每个“为什么”都对应一个真实约束；代价写在每节末尾。
+> 状态：M0（可运行骨架）+ M0.5（执行后端）。本文描述当前代码的真实分层，以及有意留到后续里程碑的部分。每个“为什么”都对应一个真实约束；代价写在每节末尾。
 
 ## 1. 目标与不变量
 
@@ -8,7 +8,7 @@ harness 是一个跑在用户机器上的终端编码代理。M0 只解决一件
 
 四条不变量：
 
-1. **工作区是唯一文件边界。** 所有文件工具把路径解析到工作区根目录内；bash 的 cwd 固定为工作区根目录，并做静态逃逸检查。
+1. **工作区是唯一文件边界。** 所有文件工具把路径解析到工作区根目录内；bash 的 cwd 固定为工作区根目录，做静态逃逸检查，并通过 SandboxBackend 执行。
 2. **事件日志是唯一会话真相。** 内存里的消息只是日志的投影；恢复、回放、fork 都从 JSONL 重建。
 3. **所有工具调用经过权限层。** 工具注册表本身不判断风险；Agent 在调用前向 `PermissionEngine` 要一个决定。
 4. **core 不依赖 CLI。** `@harness/core` 可在 REPL、headless、测试、未来的 HTTP 服务中复用；`@harness/cli` 只负责参数、渲染和审批交互。
@@ -27,6 +27,7 @@ flowchart TB
     CTX["ContextManager\n预算 / 压缩"]
     PERM["PermissionEngine\n策略 + 审批 + 审计"]
     REG["ToolRegistry\n校验 / 执行 / 结果预算"]
+    SBOX["SandboxBackend\n受限直跑 / 未来沙箱"]
     SESSION["Session + SessionStore\nappend-only JSONL"]
     PROV["Provider 接口"]
   end
@@ -48,6 +49,8 @@ flowchart TB
   PROV --> OPENAI
   PROV --> MOCK
   REG --> TOOLS
+  AGENT --> SBOX
+  TOOLS --> SBOX
   TOOLS --> FS
   SESSION --> FS
   PERM -. "路径 / 命令钩子" .-> TOOLS
@@ -61,6 +64,7 @@ flowchart TB
 | `ContextManager` | 按 token 预算裁剪消息、微压缩旧工具输出 | 不决定保留哪一轮业务语义 |
 | `PermissionEngine` | 把 policy 的 allow/ask/deny 变成可执行决定，调用审批，写审计 | 不实现沙箱 |
 | `ToolRegistry` | 注册、zod 校验、执行、异常归一、大输出落盘 | 不做权限判断 |
+| `SandboxBackend` | 执行命令：realpath、树回收、输出预算、env 白名单 | 不做策略审批；restricted-direct 不是安全沙箱 |
 | `Session` / `SessionStore` | 追加事件、投影消息、恢复、fork、列表 | 不做压缩（压缩也记成事件） |
 | `Provider` | 把消息 + 工具 schema 变成一次模型补全 | 不执行工具，不管理会话 |
 | CLI | 参数、stdout/stderr 分工、审批问答、REPL 命令 | 不含业务规则 |
@@ -126,6 +130,7 @@ flowchart LR
   PERM --> POLICY["permissions/policy"]
   POLICY --> GUARD["tools/path + bash-guard"]
   REG --> BUILTIN["tools/builtin/*"]
+  BUILTIN --> SANDBOX["sandbox/restricted-direct"]
   SESSION --> LOG["session/event-log"]
 ```
 
@@ -157,12 +162,13 @@ flowchart LR
 | `packages/core/src/session/` | 事件类型、JSONL 解析、Session/Store |
 | `packages/core/src/providers/` | OpenAI 兼容适配器、Mock provider |
 | `packages/cli/src/` | 参数、REPL、headless、渲染 |
-| `tests/` | 41 个行为测试，全部离线 |
+| `packages/core/src/sandbox/` | 执行后端接口、受限直跑、树回收、输出预算 |
+| `tests/` | 47 个行为测试，全部离线 |
 
 ## 7. 已知代价与下一步
 
 - 单进程、单写者：无法并行子代理；M4 前不解决。
-- bash 只做静态检查，不是安全边界；真正的隔离（容器 / landlock / job object）放在 M2。
+- bash 走 `SandboxBackend`（默认 restricted-direct），有 realpath、树回收、64KB 落盘、env 白名单；仍**不是安全沙箱**，真正的隔离（bwrap/容器/job object）放在 M2，见 [sandbox-backend](sandbox-backend.md)。
 - 无流式输出：`Provider.complete` 一次性返回；M1 增加 `stream` 事件，日志仍按完整消息落盘。
 - token 估算是字符启发式，不是真实 tokenizer；对中文更保守，但会浪费预算。
 - 会话日志没有 schema 迁移器，只有 `v: 1` 字段；M2 前保持向后兼容的加法式演进。

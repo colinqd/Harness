@@ -69,7 +69,7 @@
 - **会话级信任**：M0 只做一次性审批；`--yes` / `/approve on` 是会话级粗开关，不伪装成“同类命令记忆”。报告建议的三级信任延到 M1，因为需要规则存储与“显示将记住的规则”的 UI。
 - **审计**：已实现 `permission_asked` + `permission` 成对事件、`ruleId`、`approver`；但只记录 target 摘要，不记录报告要求的“规范化后的完整参数”。理由是隐私与日志体积；M2 可加规范化 target + hash，仍不存完整内容。
 - **工作区外写**：报告建议 ask，本实现选择 deny（更严格）。M0 没有 additional roots，ask 会让用户以为可以在工作区外写；M2 支持显式根目录后再降级。
-- **沙箱**：M0 没有，且文档/CLI 不暗示是安全边界。M2 的 `SandboxBackend` 必须上报 `full`/`partial`，请求沙箱但不可用即 deny，不静默降级。
+- **沙箱**：M0.5 已实现 `SandboxBackend` + restricted-direct（`enforcement: partial`、`network: none`），仍不是安全边界；硬隔离在 Linux/CI 或 Windows Job Object 后端落地（见 ADR-0005）。请求硬隔离但后端不可用即 deny，不静默降级。
 - **审批超时**：REPL 60s 超时拒绝，headless 无审批人直接拒绝；engine 级超时延迟到 M1（当前超时在 CLI，程序化 handler 仍可能挂起）。
 - **出网**：报告要求默认关/白名单；M0 只有 bash high-risk → ask，`--yes` 可放行。这是已知缺口，M2 补网络策略。
 - **凭据**：已对 `read` 与 bash 命令引用做硬 deny；write/glob 尚未覆盖，M1 补齐。

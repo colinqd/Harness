@@ -4,6 +4,18 @@ export * from "./types.js";
 export * from "./errors.js";
 export * from "./config.js";
 export { Agent, type AgentOptions, type TurnResult } from "./agent/agent.js";
+export {
+  RestrictedDirectBackend,
+  SandboxViolationError,
+  truncateUtf8,
+  type RestrictedDirectBackendOptions,
+  type SandboxBackend,
+  type SandboxCapabilities,
+  type SandboxEnforcement,
+  type SandboxExecRequest,
+  type SandboxExecResult,
+  type SandboxNetworkMode,
+} from "./sandbox/index.js";
 export { ContextManager, estimateTokens, estimateTextTokens, type ContextFit, type ContextManagerOptions } from "./context/manager.js";
 export { ToolRegistry, type ToolRegistryOptions } from "./tools/registry.js";
 export {

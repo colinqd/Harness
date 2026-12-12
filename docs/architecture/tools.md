@@ -33,7 +33,7 @@ interface ToolDefinition<Input> {
 | `edit` | path, old_string, new_string, replace_all? | medium | fs.read+write | 否 | 默认要求唯一匹配，否则报错 |
 | `list` | path?, limit? | low | fs.read | 是 | 非递归，目录优先排序 |
 | `glob` | pattern, path?, limit? | low | fs.read | 是 | 禁止绝对/含 `..` 的模式；跳过 node_modules/.git/.harness |
-| `bash` | command, timeout_ms? | high | process.exec+fs | 否 | cwd 固定；静态逃逸检查；超时 30s（可到 120s） |
+| `bash` | command, timeout_ms? | high | process.exec+fs | 否 | 经 SandboxBackend；cwd realpath；静态守卫；超时树回收；64KB 落盘 |
 
 为什么没有 `grep` / `apply_patch` / `web_fetch`：M0 的六个工具足够完成“读—改—跑—验证”闭环；增加工具会扩大权限面。`grep` 可由 bash 表达，`apply_patch` 等到 M1 再评估。
 
@@ -84,9 +84,15 @@ Agent 只负责编排，不认识具体工具；Registry 只负责“参数对�
 - 家目录引用：`~`、`$HOME`、`%USERPROFILE%`。
 - 父目录穿越：任何 `..` 路径片段。
 
-运行时 `spawn(command, { cwd: workspace, shell: true })`，超时 SIGTERM，stdout/stderr 各截断 200KB。
+运行时不再直接 spawn，而是 `ctx.sandbox.exec(...)`（默认 `RestrictedDirectBackend`）：
 
-**这不是沙箱。** 解释器可以绕过静态检查（`node -e "require('fs').readFileSync('/etc/passwd')"` 里的路径仍会被正则抓到，但编码/拼接可以绕过）。M0 的定位是“防手滑 + 可审计”，真正的隔离在 M2：Windows Job Object + 低权限账户，或容器；权限层会在沙箱后端就绪后增加 `sandbox` 能力声明。
+- cwd 再次 realpath 校验，拒绝 `..` 与符号链接/junction 逃逸。
+- `taskkill /T /F`（Windows）或进程组 kill（POSIX）回收整棵进程树。
+- 每流 64 KiB 返回上限，完整输出写 `.harness/overflow`；UTF-8 码点边界截断，中文不乱码。
+- env 白名单，默认不把 `OPENAI_API_KEY` 等密钥传给子进程。
+- `AbortSignal` 与超时走同一条树回收路径。
+
+**这不是安全沙箱。** 解释器可以绕过静态检查，网络也没有隔离；`restricted-direct` 的 `enforcement` 是 `partial`、`network` 是 `none`。真正的隔离在 M2 的 Linux bwrap/容器或 Windows Job Object 后端，详见 [sandbox-backend](sandbox-backend.md) 与 [ADR-0005](../decisions/ADR-0005-sandbox-backend.md)。
 
 ## 6. 错误语义
 
@@ -111,6 +117,8 @@ Agent 只负责编排，不认识具体工具；Registry 只负责“参数对�
 | head 比例 | 70% | Registry |
 | tail 比例 | 20% | Registry |
 | 完整文件 | 100% | `<workspace>/.harness/overflow/<sessionId>/<callId>.txt` |
+
+bash 还有一层更早的预算：SandboxBackend 每流 64 KiB 返回 + 完整 spill，Registry 再按 12,000 字符截断到模型上下文。两层职责不同：后端保护内存/日志，Registry 保护上下文。
 
 截断后的内容形如：
 
