@@ -18,8 +18,9 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 2. [tools](architecture/tools.md) — 工具契约、执行器、路径/命令边界、结果预算。
 3. [permissions](architecture/permissions.md) — 策略、审批、审计、信任边界。
 4. [session-and-trajectory](architecture/session-and-trajectory.md) — 事件模型、恢复、回放、fork。
-5. [providers](architecture/providers.md) — 适配器、格式差异、流式与降级。
-6. [sandbox-backend](architecture/sandbox-backend.md) — 执行后端、三条沙箱路径、Windows 边界。
+5. [multi-agent-threads](architecture/multi-agent-threads.md) — 线程对象、三种唤醒源、Task/Report、工作区隔离。
+6. [providers](architecture/providers.md) — 适配器、格式差异、流式与降级。
+7. [sandbox-backend](architecture/sandbox-backend.md) — 执行后端、三条沙箱路径、Windows 边界。
 
 ### 想扩展或规划
 
@@ -45,8 +46,9 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 | architecture | ✅ 已实现 | M0 的真实分层 |
 | agent-loop-and-context | ✅ 已实现 | 压缩/中断/恢复均有代码 |
 | tools | ✅ 已实现 | 六个内置工具与预算 |
-| permissions | ✅ 已按报告对齐 | guardrails-report 的 7 个结论见第 9 节 |
+| permissions | ✅ 已按报告对齐 | guardrails-report 的 7 个结论见第 9 节；safety.mode 四档见第 3.1 节 |
 | session-and-trajectory | ✅ 已实现 | JSONL、恢复、fork |
+| multi-agent-threads | ✅ 最小骨架 | ThreadRuntime/CLI/并发上限/重启恢复；跨机器未做 |
 | providers | ✅ 部分 | OpenAI 兼容已实现；流式/重试为 M1 设计 |
 | sandbox-backend | ✅ M0.5 | SandboxBackend + restricted-direct；硬隔离 M2 |
 | extensions | 🧭 设计 | 静态扩展已实现；hook/插件未实现 |
@@ -55,7 +57,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 | getting-started | ✅ 可用 | 命令已在 Node 24.24.0 上验证 |
 | conventions | ✅ 可用 | 团队约定 |
 | roadmap | 🧭 计划 | 随实现更新 |
-| testing | ✅ 可用 | 47 个离线测试 |
+| testing | ✅ 可用 | 77 个离线测试 |
 | ADR 0001–0005 | ✅ 已接受 | 决策与代价 |
 
 标记含义：✅ 与代码一致；🧭 有设计、部分实现；🚧 只有计划，不要按它写代码。
@@ -74,7 +76,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 ```
 docs/
   README.md                 本文件
-  architecture/             架构设计（10 篇）
+  architecture/             架构设计（11 篇）
   dev/                      开发指南（4 篇）
   decisions/                ADR（4 篇）
   reference/                外部参考调研（由其他线程维护，不属于本目录的作者范围）

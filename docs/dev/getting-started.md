@@ -148,6 +148,11 @@ pnpm cli --headless "列出 src 下的 TypeScript 文件"
 | `pnpm cli --safety strict` | 用指定安全模式启动（覆盖配置/环境变量） |
 | `pnpm cli --headless "..." --safety off --yes-off` | 非交互下显式关闭审批与路径/命令限制 |
 | `pnpm cli --resume <id>` | 恢复会话并继续 |
+| `pnpm cli thread new "<task>"` | 创建并运行线程，打印 id/status/workspace/log/report |
+| `pnpm cli thread send <id> "..."` | 给线程发消息；waiting 线程会被唤醒 |
+| `pnpm cli threads` | 列出线程状态、成本与事件日志路径 |
+| `pnpm cli thread logs <id>` | 打印线程 JSONL 事件日志 |
+| `pnpm cli thread cancel <id>` | 取消运行/排队中的线程 |
 | `pnpm build` | `tsc -b`，输出 `packages/*/dist` |
 | `pnpm test` | vitest，全部离线 |
 | `pnpm test:watch` | 监听模式 |
@@ -167,6 +172,17 @@ pnpm cli --headless "bash echo hello" --safety permissive
 ```
 
 CLI 参数完整列表见 `pnpm cli --help`。
+
+线程运行时（详见 [multi-agent-threads](../architecture/multi-agent-threads.md)）：
+
+```bash
+pnpm cli thread new "summarize the repo"
+pnpm cli threads
+pnpm cli thread send <id> "continue"
+pnpm cli thread logs <id>
+```
+
+线程状态由 `<workspace>/.harness/threads/<id>/events.jsonl` 推导；进程重启后用 `harness threads` 可直接看到恢复后的状态、成本与未到期的定时器。
 
 ## 6. 环境变量
 
@@ -195,12 +211,13 @@ harness/
       providers/        OpenAI / Mock
       sandbox/          SandboxBackend、受限直跑、树回收
       session/          JSONL 事件、恢复、fork
+      thread/           Thread 事件日志、Task/Report、三种唤醒
       tools/            注册表、路径/命令守卫、内置工具
       config.ts         环境变量与默认值
       types.ts          消息、工具、provider 接口
     cli/src/            args / REPL / headless / 渲染
   scripts/              sandbox-poc
-  tests/                71 个离线行为测试
+  tests/                77 个离线行为测试
   docs/
     architecture/       设计文档（先读这里）
     dev/                开发指南

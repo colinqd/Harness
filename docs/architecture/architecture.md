@@ -149,7 +149,7 @@ flowchart LR
 
 **为什么会话日志独立于 provider 格式？** 日志记录 provider 中立的 `ContentBlock`。换模型、换厂商、甚至换语言实现时，历史仍然可读。代价是每次调用 provider 要做一次格式转换（`toOpenAIMessage`）。
 
-**为什么 M0 不做子代理、插件、沙箱？** 它们各自会引入新的状态维度（多写者、动态代码、内核隔离），在单写者日志和权限模型稳定之前做，会把错误固化进 schema。M0 的验收是“一条 turn 可信地跑完”，不是功能清单。
+**为什么 M0 不做子代理、插件、沙箱？** 它们各自会引入新的状态维度（多写者、动态代码、内核隔离），在单写者日志和权限模型稳定之前做，会把错误固化进 schema。M0 的验收是“一条 turn 可信地跑完”，不是功能清单。M1 已落独立 worktree + 独立事件日志的 thread 运行时（`packages/core/src/thread/`），带 CLI、并发上限与重启恢复；尚未接入 Agent 工具循环与跨机器调度，详见 [multi-agent-threads](multi-agent-threads.md)。
 
 ## 6. 代码地图
 
@@ -160,14 +160,16 @@ flowchart LR
 | `packages/core/src/permissions/` | policy、engine、审计记录 |
 | `packages/core/src/tools/` | 注册表、路径守卫、bash 守卫、六个内置工具 |
 | `packages/core/src/session/` | 事件类型、JSONL 解析、Session/Store |
+| `packages/core/src/thread/` | Thread 事件日志、状态推导、Task/Report、三种唤醒 |
 | `packages/core/src/providers/` | OpenAI 兼容适配器、Mock provider |
 | `packages/cli/src/` | 参数、REPL、headless、渲染 |
 | `packages/core/src/sandbox/` | 执行后端接口、受限直跑、树回收、输出预算 |
-| `tests/` | 47 个行为测试，全部离线 |
+| `tests/` | 77 个行为测试，全部离线 |
 
 ## 7. 已知代价与下一步
 
-- 单进程、单写者：无法并行子代理；M4 前不解决。
+- 单进程、单写者：thread 运行时已有独立日志、并发上限与 FIFO 队列（默认 3），但没有优先级/任务图，跨机器未做；父进程内的 Agent 仍串行。
+- `ThreadSupervisor.runChild` 目前只把 Task 交给 provider 并收集文本 Report；子线程的工具循环与预算传播是 M1/M4。
 - bash 走 `SandboxBackend`（默认 restricted-direct），有 realpath、树回收、64KB 落盘、env 白名单；仍**不是安全沙箱**，真正的隔离（bwrap/容器/job object）放在 M2，见 [sandbox-backend](sandbox-backend.md)。
 - 无流式输出：`Provider.complete` 一次性返回；M1 增加 `stream` 事件，日志仍按完整消息落盘。
 - token 估算是字符启发式，不是真实 tokenizer；对中文更保守，但会浪费预算。

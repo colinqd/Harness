@@ -1,6 +1,7 @@
 # 编排、子代理与续跑
 
 > M0 状态：单 agent、串行工具、单写者日志。本文描述 M4 的目标形态与现在必须遵守的约束，避免未来设计与已有 schema 冲突。
+> 2026-12-12 更新：最小 thread 骨架已落地（`packages/core/src/thread/`，见 [multi-agent-threads](multi-agent-threads.md)），覆盖独立 worktree、独立事件日志、Task/Report、三种唤醒、并发上限与重启恢复；本文的 handoff、任务图与跨机器仍是目标态。
 
 ## 1. 为什么 M0 不编排
 
