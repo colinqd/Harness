@@ -1,0 +1,211 @@
+import { join } from "node:path";
+import type { HarnessConfig } from "../config.js";
+import { ContextManager } from "../context/manager.js";
+import type { PermissionEngine } from "../permissions/engine.js";
+import type { Session } from "../session/store.js";
+import type { ToolRegistry } from "../tools/registry.js";
+import type {
+  AgentEvent,
+  AssistantMessage,
+  CompletionResult,
+  Provider,
+  ToolCallBlock,
+  ToolResult,
+  TurnEndReason,
+  Usage,
+} from "../types.js";
+
+export interface AgentOptions {
+  config: HarnessConfig;
+  provider: Provider;
+  tools: ToolRegistry;
+  permissions: PermissionEngine;
+  session: Session;
+  context?: ContextManager;
+  onEvent?: (event: AgentEvent) => void;
+}
+
+export interface TurnResult {
+  sessionId: string;
+  reason: TurnEndReason;
+  text: string;
+  steps: number;
+  usage: Usage;
+}
+
+export class Agent {
+  private readonly context: ContextManager;
+  private lastDropped = 0;
+
+  constructor(private readonly options: AgentOptions) {
+    this.context =
+      options.context ??
+      new ContextManager({ tokenBudget: options.config.tokenBudget });
+  }
+
+  private get config(): HarnessConfig {
+    return this.options.config;
+  }
+
+  async runTurn(input: string, run: { signal?: AbortSignal } = {}): Promise<TurnResult> {
+    const { session, provider, tools, permissions } = this.options;
+    const emit = (event: AgentEvent) => this.options.onEvent?.(event);
+    const signal = run.signal;
+    const overflowDir = join(this.config.workspace, ".harness", "overflow", session.id);
+
+    session.append({ type: "user_message", text: input });
+    emit({ type: "user", text: input });
+
+    let steps = 0;
+    let lastText = "";
+
+    const finish = (reason: TurnEndReason): TurnResult => {
+      session.append({ type: "turn_end", reason });
+      emit({ type: "turn_end", reason });
+      return { sessionId: session.id, reason, text: lastText, steps, usage: session.usage() };
+    };
+
+    while (steps < this.config.maxSteps) {
+      if (signal?.aborted) return finish("aborted");
+
+      const fit = this.context.fit(session.messages());
+      if (fit.droppedMessages > this.lastDropped) {
+        session.append({
+          type: "compaction",
+          droppedMessages: fit.droppedMessages,
+          elidedToolResults: fit.elidedToolResults,
+          estimatedTokens: fit.estimatedTokens,
+        });
+        this.lastDropped = fit.droppedMessages;
+      }
+
+      const system = fit.summary
+        ? `${this.config.systemPrompt}\n\n[context note] ${fit.summary}`
+        : this.config.systemPrompt;
+
+      let completion: CompletionResult;
+      try {
+        completion = await provider.complete({
+          system,
+          messages: fit.messages,
+          tools: tools.specs(),
+          ...(signal ? { signal } : {}),
+        });
+      } catch (error) {
+        if (signal?.aborted || isAbortError(error)) return finish("aborted");
+        session.append({
+          type: "error",
+          message: error instanceof Error ? error.message : String(error),
+          ...(typeof (error as { code?: unknown }).code === "string" ? { code: (error as { code: string }).code } : {}),
+        });
+        finish("error");
+        throw error;
+      }
+
+      steps += 1;
+      const message: AssistantMessage = completion.message;
+      session.append({
+        type: "assistant_message",
+        blocks: message.content,
+        ...(completion.usage ? { usage: completion.usage } : {}),
+        provider: completion.provider,
+        model: completion.model,
+      });
+
+      lastText = "";
+      for (const block of message.content) {
+        if (block.type === "text") {
+          lastText += block.text;
+          emit({ type: "assistant", text: block.text });
+        }
+      }
+
+      const calls = message.content.filter((block): block is ToolCallBlock => block.type === "tool_call");
+      if (calls.length === 0) return finish(completion.stopReason === "length" ? "length" : "completed");
+
+      for (const call of calls) {
+        if (signal?.aborted) return finish("aborted");
+        emit({ type: "tool_start", callId: call.id, name: call.name, input: call.input });
+
+        const tool = tools.get(call.name);
+        let result: ToolResult;
+        if (!tool) {
+          result = { content: `unknown tool: ${call.name}`, isError: true };
+        } else {
+          const target = summarizeTarget(call.input);
+          session.append({
+            type: "permission_asked",
+            callId: call.id,
+            tool: call.name,
+            risk: tool.risk,
+            ...(target ? { target } : {}),
+          });
+          const permission = await permissions.authorize({
+            tool,
+            input: call.input,
+            workspace: this.config.workspace,
+            callId: call.id,
+          });
+          session.append({
+            type: "permission",
+            callId: call.id,
+            tool: call.name,
+            decision: permission.decision,
+            allowed: permission.allowed,
+            reason: permission.reason,
+            ...(permission.ruleId ? { ruleId: permission.ruleId } : {}),
+            ...(permission.approver ? { approver: permission.approver } : {}),
+            ...(target ? { target } : {}),
+          });
+          emit({
+            type: "permission",
+            callId: call.id,
+            tool: call.name,
+            allowed: permission.allowed,
+            reason: permission.reason,
+          });
+
+          if (!permission.allowed) {
+            result = { content: `permission denied: ${permission.reason}`, isError: true };
+          } else {
+            const startedAt = Date.now();
+            result = await tools.execute(
+              call.name,
+              call.input,
+              { workspace: this.config.workspace, sessionId: session.id, overflowDir, ...(signal ? { signal } : {}) },
+              call.id,
+            );
+            result.metadata = { ...result.metadata, durationMs: Date.now() - startedAt };
+          }
+        }
+
+        session.append({
+          type: "tool_result",
+          callId: call.id,
+          name: call.name,
+          ok: !result.isError,
+          content: result.content,
+          ...(typeof result.metadata?.durationMs === "number" ? { durationMs: result.metadata.durationMs } : {}),
+        });
+        emit({ type: "tool_end", callId: call.id, name: call.name, ok: !result.isError, output: result.content });
+      }
+    }
+
+    return finish("max_steps");
+  }
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || error.message.toLowerCase().includes("aborted"));
+}
+
+/** A short, log-safe summary of the tool input; full content stays out of the audit trail. */
+function summarizeTarget(input: unknown): string | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const record = input as Record<string, unknown>;
+  if (typeof record.path === "string") return record.path.slice(0, 300);
+  if (typeof record.command === "string") return record.command.replace(/\s+/g, " ").trim().slice(0, 500);
+  if (typeof record.pattern === "string") return record.pattern.slice(0, 300);
+  return undefined;
+}
+

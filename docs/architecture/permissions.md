@@ -1,0 +1,244 @@
+# 权限与审批
+
+> 对应代码：`packages/core/src/permissions/`、`packages/core/src/tools/path.ts`、`packages/core/src/tools/bash-guard.ts`。
+> 对齐状态：已按 [guardrails-report](../reference/guardrails-report.md)（2026-12-12，15 个 harness 的权限/沙箱/审批调研）完成对齐。第 9 节把报告附录的 7 个结论落成具体决定，并列出与报告的偏离及取舍；ADR-0003 记录了同一批取舍。
+
+## 1. 目标
+
+权限层回答三个不同的问题，必须分开：
+
+1. **策略**：这个工具 + 这组参数，在当前工作区里属于 allow / ask / deny？
+2. **审批**：如果策略说 ask，谁来批准？批准结果是什么？
+3. **审计**：这次决定和结果是否可追溯？
+
+把三者混在一个 `confirm()` 里，会导致测试必须模拟 UI、headless 无法运行、审计字段缺失。M0 的拆分：
+
+```mermaid
+flowchart LR
+  A["Agent"] -->|"PermissionRequest"| B["PermissionEngine"]
+  B --> C["PermissionPolicy.evaluate"]
+  C -->|allow| D["allowed"]
+  C -->|deny| E["denied + ruleId + reason"]
+  C -->|ask| F["ApprovalHandler"]
+  F -->|true/false| D
+  D --> G["permission_asked → permission 事件"]
+  E --> G
+```
+
+## 2. 接口
+
+```ts
+type PermissionDecision = "allow" | "ask" | "deny";
+
+interface PermissionRequest {
+  tool: ToolDefinition<unknown>;
+  input: unknown;
+  workspace: string;
+}
+
+interface PolicyVerdict {
+  decision: PermissionDecision;
+  reason: string;
+  ruleId?: string;                 // 审计与规则对齐
+}
+
+interface PermissionPolicy {
+  evaluate(request: PermissionRequest): PolicyVerdict | Promise<PolicyVerdict>;
+}
+
+type ApprovalHandler = (
+  request: AuthorizeRequest,
+  verdict: PolicyVerdict,
+) => Promise<boolean> | boolean;
+
+interface AuthorizeResult {
+  allowed: boolean;
+  decision: PermissionDecision;   // 原始策略决定，不是最终 allowed
+  reason: string;
+  ruleId?: string;
+  approver?: "policy" | "user" | "none";
+  approved?: boolean;             // 仅 ask 路径存在
+}
+```
+
+关键设计：`decision` 与 `allowed` 分离。审计需要知道“策略本来要求审批，但用户拒绝了”，而不是只看到一个 false。`ruleId` 让日志能回答“是哪条规则放行/拒绝的”，`approver` 让日志能回答“是谁批的”。
+
+## 3. 默认策略
+
+`createDefaultPolicy({ mode })` 的判定顺序是固定的：**硬 deny 先于 mode**。
+
+1. **bash 预检**：`inspectBashCommand` 失败 → deny。
+2. **bash 凭据引用**：命令里出现 `.env`、`.ssh/`、`.aws/`、`id_rsa`、`id_ed25519`、`.npmrc`、`.git-credentials` → deny。
+3. **路径预检**：read/write/edit/list/glob 的 `path` 越界 → deny。
+4. **凭据读取**：`read` 的目标命中凭据路径 → deny（`.env`、`.env.local`、`.ssh/**`、`.aws/**`、`id_rsa`、`*.pem`、`*.key`、`.npmrc`、`.git-credentials`）。
+5. **按 mode 处理**：
+
+| mode | low risk（read/list/glob） | medium risk（write/edit） | high risk（bash） |
+| --- | --- | --- | --- |
+| `ask`（默认） | allow | ask | ask |
+| `allow`（`--yes` / `/approve on`） | allow | allow | allow（仍受 1–4 的 deny 约束） |
+| `deny` | allow | deny | deny |
+
+为什么 `deny` 模式仍允许读：它表达的是“不允许有副作用的操作”，不是“完全禁用工具”。如果用户要完全禁用，应该不注册工具；M1 的规则文件会支持 `deny: ["*"]`。
+
+为什么 bash 永远 ask（即使命令看起来无害）：静态检查无法证明安全，权限层不能假装能。报告里 dsh 的 `workspace-write + ask` 预设能免问，是因为它**先有 OS 沙箱**；harness M0 没有沙箱，所以不能把“在工作区内”当作安全证明。
+
+为什么凭据读是 deny 而不是 ask：密钥一旦进入 transcript 就收不回（报告引用的 Capy 文档明确“没有输出脱敏”）。误报的代价是用户改一次命令；漏报的代价是凭据泄露，不对称。
+
+## 4. 挂载点
+
+权限不是工具内部的分支，而是**执行器边界的装饰**。M0 的挂载点：
+
+| 挂载点 | 现状 | 用途 |
+| --- | --- | --- |
+| `Agent` 调 `PermissionEngine.authorize` | 已实现 | 每次 tool_call 的唯一必经路径 |
+| 路径解析钩子（policy 内） | 已实现 | 越界路径、凭据路径在审批前直接 deny |
+| 命令解析钩子（policy 内） | 已实现 | 破坏性命令、凭据引用、git 历史改写直接 deny |
+| `onAudit` | 接口已实现，CLI 未接线 | 外部审计 sink（SIEM、本地审计文件）；会话事件已覆盖本地审计 |
+| 工具执行后的结果审查 | 未实现 | 防止工具输出泄露密钥；M3 |
+| 审批 UI 抽象 | 由 CLI 提供 `ApprovalHandler` | REPL 问答 / headless 自动拒绝 / 未来 Web 弹窗 |
+
+## 5. 审批交互
+
+### REPL
+
+```
+[approval] write {"path":"src/a.ts","content":"..."}
+  risk: medium | medium risk tool requires approval
+  allow? [y/N]
+```
+
+- 默认 N（回车即拒绝），避免误触。
+- 60 秒无响应按拒绝处理，stderr 写 `approval timed out after 60s; denied`，并写回一个 `n` 让 readline 继续。
+- `/approve on` 在当前会话内自动批准；这不是持久配置，退出即失效。它是**会话级粗开关**，不等于“记住这一条命令”（见第 9 节）。
+- Ctrl+C 在审批中会中断整个 turn（AbortSignal），不是“拒绝后继续”。
+
+### headless
+
+- 默认：ask → 拒绝，tool_result 写 `approval required but no approver is available`。
+- `--yes`：所有 ask 自动批准，但硬 deny 仍然 deny。
+- 未来 `--permission-mode=deny|allow` 与规则文件；M0 用 `--yes` 表达“我知道自己在做什么”。
+
+### 程序化
+
+`PermissionEngine` 接受任意 `ApprovalHandler`；测试里用 `async () => false` 验证拒绝路径，不需要 mock readline。
+
+## 6. 审计
+
+每次工具调用写**成对事件**：
+
+```json
+{"seq":6,"at":"2026-12-12T12:01:55.000Z","type":"permission_asked","callId":"call_1","tool":"write","risk":"medium","target":"src/a.ts"}
+{"seq":7,"at":"2026-12-12T12:01:55.010Z","type":"permission","callId":"call_1","tool":"write","decision":"ask","allowed":true,"ruleId":"risk.medium","approver":"user","target":"src/a.ts","reason":"approved: medium risk tool requires approval"}
+```
+
+字段口径：
+
+| 字段 | 说明 |
+| --- | --- |
+| `seq` / `at` | 事件序号与决策时间（不是工具完成时间） |
+| `callId` | 关联 assistant 的 tool_call 与 tool_result |
+| `tool` / `risk` | 工具名与声明的风险等级 |
+| `target` | 路径/命令/模式的**摘要**（路径最多 300 字符，命令压缩空白后最多 500 字符），不是完整 input |
+| `decision` | 原始策略决定：allow / ask / deny |
+| `allowed` | 最终结果（ask 可能被拒） |
+| `ruleId` | 命中的规则 id（见第 9 节的命名） |
+| `approver` | `policy`（策略直接决定）/ `user`（审批人）/ `none`（无审批人） |
+| `reason` | 人类可读的决策说明，不序列化 policy 内部对象 |
+
+取舍：
+
+- **不记录完整 input**：可能包含密钥、隐私文件内容。需要细节时从 `assistant_message` 的 tool_call 取，但导出前必须脱敏。
+- 报告建议记录“规范化后的参数”。M0 只记录 target 摘要（原始路径/命令，未 realpath、未完整解析），这是隐私与日志体积的折中；M2 可以增加规范化 target 与其 hash，仍不存完整内容。
+- `permission_asked` 与 `permission` 成对，才能重建“问了什么、谁答的、答了什么”；只写最终结果会丢掉审批链。
+- `onAudit` 是给外部 sink 的同步回调；M0 CLI 没接，因为会话事件已经覆盖。接入外部系统时要决定审计写失败是 fail-open 还是 fail-closed；默认应 fail-closed。
+
+## 7. 信任边界
+
+```mermaid
+flowchart TB
+  U["用户输入"] --> M["模型"]
+  M -->|"tool_call 参数不可信"| P["权限层"]
+  P -->|"allow"| T["工具"]
+  T -->|"文件/进程"| OS["操作系统"]
+  P -.->|"静态检查 ≠ 沙箱"| OS
+```
+
+必须明确：
+
+- 模型输出是**不可信输入**。工具参数可能包含路径穿越、命令注入、超长内容。
+- 权限层是**策略边界**，不是**安全边界**。M0 的 bash 仍以用户权限运行，静态检查只能防常见错误。
+- 真正的安全边界需要操作系统级隔离：独立低权限账户、Job Object / cgroup、只读挂载、网络策略。这是 M2 的验收项，不是 M0 的隐含承诺。
+- 出网没有默认关闭：bash 是 high risk，默认需要审批；`--yes` 会放行 `curl`。M2 增加网络策略前，不要把 `--yes` 用在不可信仓库上。
+
+## 8. 错误与降级
+
+| 情况 | 行为 |
+| --- | --- |
+| policy 抛异常 | `authorize` 向上抛，turn 以 error 结束；不默认 allow |
+| approval handler 抛异常 | 同上；不会静默放行 |
+| 没有 approval handler 且 verdict=ask | 拒绝，`approver: "none"`，reason 说明原因 |
+| 审批超时（REPL） | 拒绝，写 stderr；turn 继续，模型看到 permission denied |
+| mode=allow 但命令被静态检查拒绝 | 仍然拒绝；mode 不能覆盖硬性 deny |
+| 审计 sink 抛异常 | M0 未接线；接入时默认 fail-closed，需显式配置 |
+
+## 9. 与 guardrails-report 的对齐（2026-12-12）
+
+报告结论来自 [guardrails-report](../reference/guardrails-report.md) 第 4–8 节与附录。下面 7 条是**决定**，不是待办；与报告不一致的地方在 9.3 说明。
+
+### 9.1 七个问题的决定
+
+| # | 问题 | 报告结论 | harness 决定 | 状态 |
+| --- | --- | --- | --- | --- |
+| 1 | 审批粒度 | 参数级（Claude Code、OpenCode、dsh） | 每次 tool_call 带完整 input 进 policy；路径先解析到工作区绝对路径，bash 先做命令预检；审计记录 target 摘要 | ✅ M0 |
+| 2 | 会话级信任 | 一次性 / 同类（命令前缀）/ 会话内三级，默认一次性，记住规则要显示原文 | M0 **只做一次性**；`--yes` 与 `/approve on` 是会话级粗开关，明确标为高风险，不伪装成“同类记忆”；M1 在规则文件上实现三级 scope，并在审批 UI 显示将要记住的规则 | ⚠️ 部分 |
+| 3 | 规则格式 | `{version, defaults:{action:ask}, rules:[{id,match,action}]}`；deny > ask > allow；无匹配 ask | M0 硬编码规则集，`ruleId` 命名与报告对齐；M1 加载 `.harness/permissions.json`，采用报告的三元组结构与优先级 | ⚠️ 硬编码 |
+| 4 | 审计字段 | 时间、会话、工具、规范化参数、决策、规则 id、理由、审批者；asked/decided 成对 | `permission_asked` + `permission` 成对；含 seq/at/会话文件/tool/callId/risk/target/decision/ruleId/approver/reason/allowed。不存完整 input；target 是摘要 | ✅ M0（参数摘要为折中） |
+| 5 | 沙箱后端 | OS 沙箱（Seatbelt/bwrap/Landlock/ACL）→ 容器 → VM；必须上报 full/partial | M0 **没有沙箱**，文档与 CLI 都不暗示它是；M2 引入 `SandboxBackend`，模式 `read-only`/`workspace-write`/`danger-full-access`，强制等级 `full`/`partial`，请求沙箱但不可用即 deny | ❌ M2 |
+| 6 | 审批超时 | 超时按拒绝；无人值守一律拒绝 | headless 无审批人 → deny；REPL 60s 超时 → deny 并写 stderr；`--yes` 显式放行不受超时影响；engine 级超时 M1 下移 | ✅ M0（CLI 层） |
+| 7 | 子代理继承 | 默认继承且只能收窄；deny 随会话传播；单独限并发与预算 | M0 无子代理；M4 按此实现：父 policy 是基线，子只能把 allow 降为 ask/deny，不能反向；`--yes` 不自动传给子代理；审计带 parentSessionId | 🚧 M4 |
+
+### 9.2 五层保护模型的映射
+
+| 层 | 报告要求 | harness M0 |
+| --- | --- | --- |
+| 意图层 | 计划先行、删除清单 | 无 plan；用户直接下指令 |
+| 工具契约层 | 能力声明、schema、路径限定 | ✅ `risk`/`capabilities`/`zod`/工作区路径守卫 |
+| 执行环境层 | OS 沙箱/容器/VM、只读挂载、断网 | ❌ 无；bash 以用户权限运行 |
+| 数据边界层 | 凭据 deny、出网白名单、日志脱敏 | ⚠️ 凭据读/命令引用 deny；无出网策略、无输出脱敏 |
+| 变更发布层 | git/PR/review/回滚 | 不在 harness 内；git 历史改写与 force push 已 deny |
+
+### 9.3 与报告的偏离（取舍）
+
+| 偏离 | 报告建议 | harness M0 | 原因 / 后续 |
+| --- | --- | --- | --- |
+| 工作区外写入 | ask | **deny** | 工作区是唯一边界，M0 没有 additional roots；更严格但更简单。M2 支持显式 additional roots 后再降为 ask |
+| 审计参数 | 规范化后的参数 | target 摘要，不存完整 input | 隐私与日志体积；M2 增加规范化 target + hash |
+| 会话级信任 | 三级 | 一次性 + 会话级粗开关 | M0 没有规则存储；M1 做三级，且必须显示记住的规则原文 |
+| 出网 | 默认关/域名白名单 | bash high risk → ask；`--yes` 可放行 | M2 网络策略；当前文档明确警告 |
+| 依赖安装 | ask | high risk → ask（未专门识别） | 结果一致；M1 规则文件用命令前缀显式表达 |
+| 规则文件 | 报告示例是 policy.yaml | 硬编码；M1 用 `.harness/permissions.json`，结构相同 | 与现有 JSON 配置一致；`ruleId` 已按报告命名，迁移时不用改日志字段 |
+| 审批 UI | 展示路径/命令/影响范围 | 展示工具 + input JSON + risk/reason | 没有 diff/影响分析；M2 |
+| 沙箱 | OS 沙箱/容器 | 无 | M2；M0 明确不是安全边界 |
+
+### 9.4 报告“M0 必做 10 条”核对
+
+| # | 要求 | 状态 |
+| --- | --- | --- |
+| 1 | 所有工具调用走同一策略入口 | ✅ Agent 唯一入口 |
+| 2 | 无匹配默认 ask；非交互默认 deny | ⚠️ 工具都声明 risk，不存在“无匹配”；headless 对 ask 默认 deny |
+| 3 | 工作区外写入 ask | ⚠️ 实现为 deny（更严格） |
+| 4 | 凭据路径 deny | ⚠️ read + bash 命令引用已覆盖；write/glob 尚未覆盖 |
+| 5 | 递归删除、mkfs、dd deny | ✅ bash 静态规则 |
+| 6 | force push、历史改写 deny | ✅ `-f`/`--force`（保留 `--force-with-lease`）、`reset --hard`、`filter-branch`、`rebase --root` |
+| 7 | 出网默认关/白名单 | ❌ 无网络策略 |
+| 8 | 执行环境层 OS 沙箱/容器 | ❌ M2 |
+| 9 | 审批展示路径/命令/影响，超时拒绝 | ⚠️ 展示工具+参数，60s 超时；无影响分析/diff |
+| 10 | 决策与审批成对写日志 | ✅ `permission_asked` + `permission` |
+
+## 10. 演进
+
+- **M1**：规则文件（`.harness/permissions.json`）采用报告结构；三级会话信任；engine 级审批超时；凭据 write/glob 覆盖；出网域名白名单。
+- **M2**：`SandboxBackend`（模式 + full/partial 上报）；OS 后端（Windows Job Object/ACL、Linux landlock/bwrap、macOS Seatbelt）→ 容器；additional roots 的越界写降为 ask；网络命名空间。
+- **M3**：工具输出脱敏（API key 正则、高熵字符串）；审批 UI 抽象成事件，支持 Web/IDE；审计 sink fail-closed。
+- **M4**：子代理权限继承（只能收窄）、预算、parentSessionId 关联。

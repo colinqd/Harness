@@ -1,0 +1,50 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { z } from "zod";
+import type { ToolDefinition } from "../../types.js";
+import { resolveWorkspacePath, toDisplayPath } from "../path.js";
+
+const input = z.object({
+  path: z.string().describe("File path relative to the workspace root"),
+  old_string: z.string().min(1).describe("Exact text to replace"),
+  new_string: z.string().describe("Replacement text"),
+  replace_all: z.boolean().optional().describe("Replace every occurrence (default: require exactly one)"),
+});
+
+export type EditInput = z.infer<typeof input>;
+
+export const editTool: ToolDefinition<EditInput> = {
+  name: "edit",
+  description:
+    "Replace an exact string in a workspace file. Fails when old_string is missing or ambiguous, unless replace_all is true.",
+  inputSchema: input,
+  risk: "medium",
+  capabilities: ["fs.read", "fs.write"],
+  idempotent: false,
+  async execute(args, ctx) {
+    const target = resolveWorkspacePath(ctx.workspace, args.path);
+    let raw: string;
+    try {
+      raw = readFileSync(target, "utf8");
+    } catch {
+      return { content: `file not found: ${args.path}`, isError: true };
+    }
+
+    const occurrences = raw.split(args.old_string).length - 1;
+    if (occurrences === 0) {
+      return { content: `old_string not found in ${args.path}`, isError: true };
+    }
+    if (occurrences > 1 && !args.replace_all) {
+      return {
+        content: `old_string matches ${occurrences} times in ${args.path}; add more context or set replace_all=true`,
+        isError: true,
+      };
+    }
+
+    const next = args.replace_all ? raw.split(args.old_string).join(args.new_string) : raw.replace(args.old_string, args.new_string);
+    writeFileSync(target, next, "utf8");
+    return {
+      content: `replaced ${occurrences} occurrence(s) in ${toDisplayPath(ctx.workspace, target)}`,
+      metadata: { path: toDisplayPath(ctx.workspace, target), occurrences },
+    };
+  },
+};

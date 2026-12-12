@@ -1,0 +1,182 @@
+import type { ContentBlock, Message, RiskLevel, TurnEndReason, Usage } from "../types.js";
+
+export const SESSION_FORMAT_VERSION = 1 as const;
+
+export interface SessionEventBase {
+  seq: number;
+  at: string;
+}
+
+export interface SessionStartEvent extends SessionEventBase {
+  type: "session";
+  v: typeof SESSION_FORMAT_VERSION;
+  id: string;
+  workspace: string;
+  provider: string;
+  model: string;
+  parentId?: string;
+}
+
+export interface UserMessageEvent extends SessionEventBase {
+  type: "user_message";
+  text: string;
+}
+
+export interface AssistantMessageEvent extends SessionEventBase {
+  type: "assistant_message";
+  blocks: ContentBlock[];
+  usage?: Usage;
+  provider?: string;
+  model?: string;
+}
+
+export interface ToolResultEvent extends SessionEventBase {
+  type: "tool_result";
+  callId: string;
+  name: string;
+  ok: boolean;
+  content: string;
+  durationMs?: number;
+}
+
+export interface PermissionAskedEvent extends SessionEventBase {
+  type: "permission_asked";
+  callId: string;
+  tool: string;
+  risk: RiskLevel;
+  target?: string;
+}
+
+export interface PermissionEvent extends SessionEventBase {
+  type: "permission";
+  callId: string;
+  tool: string;
+  decision: "allow" | "ask" | "deny";
+  allowed: boolean;
+  reason: string;
+  ruleId?: string;
+  approver?: "policy" | "user" | "none";
+  target?: string;
+}
+
+export interface CompactionEvent extends SessionEventBase {
+  type: "compaction";
+  droppedMessages: number;
+  elidedToolResults: number;
+  estimatedTokens: number;
+}
+
+export interface TurnEndEvent extends SessionEventBase {
+  type: "turn_end";
+  reason: TurnEndReason;
+}
+
+export interface ErrorEvent extends SessionEventBase {
+  type: "error";
+  message: string;
+  code?: string;
+}
+
+export type SessionEvent =
+  | SessionStartEvent
+  | UserMessageEvent
+  | AssistantMessageEvent
+  | ToolResultEvent
+  | PermissionAskedEvent
+  | PermissionEvent
+  | CompactionEvent
+  | TurnEndEvent
+  | ErrorEvent;
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+export type SessionEventInput = DistributiveOmit<SessionEvent, "seq" | "at">;
+
+export function isSessionStart(event: SessionEvent): event is SessionStartEvent {
+  return event.type === "session";
+}
+
+export function parseSessionLine(line: string): SessionEvent | undefined {
+  if (line.trim() === "") return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record.type !== "string" || typeof record.seq !== "number" || typeof record.at !== "string") {
+    return undefined;
+  }
+  switch (record.type) {
+    case "session":
+    case "user_message":
+    case "assistant_message":
+    case "tool_result":
+    case "permission_asked":
+    case "permission":
+    case "compaction":
+    case "turn_end":
+    case "error":
+      return value as SessionEvent;
+    default:
+      return undefined;
+  }
+}
+
+export interface SessionFileContents {
+  events: SessionEvent[];
+  skippedLines: number;
+}
+
+export function parseSessionFile(content: string): SessionFileContents {
+  const events: SessionEvent[] = [];
+  let skippedLines = 0;
+  for (const line of content.split(/\r?\n/)) {
+    if (line.trim() === "") continue;
+    const event = parseSessionLine(line);
+    if (event) events.push(event);
+    else skippedLines += 1;
+  }
+  return { events, skippedLines };
+}
+
+/** Fold the event stream into the provider-neutral message history. */
+export function eventsToMessages(events: SessionEvent[]): Message[] {
+  const messages: Message[] = [];
+  for (const event of events) {
+    switch (event.type) {
+      case "user_message":
+        messages.push({ role: "user", content: event.text });
+        break;
+      case "assistant_message":
+        messages.push({ role: "assistant", content: event.blocks });
+        break;
+      case "tool_result":
+        messages.push({
+          role: "tool",
+          toolCallId: event.callId,
+          name: event.name,
+          content: event.content,
+          ...(event.ok ? {} : { isError: true }),
+        });
+        break;
+      default:
+        break;
+    }
+  }
+  return messages;
+}
+
+export function totalUsage(events: SessionEvent[]): Usage {
+  const total: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  for (const event of events) {
+    if (event.type !== "assistant_message" || !event.usage) continue;
+    total.inputTokens += event.usage.inputTokens;
+    total.outputTokens += event.usage.outputTokens;
+    total.cacheReadTokens = (total.cacheReadTokens ?? 0) + (event.usage.cacheReadTokens ?? 0);
+    total.cacheWriteTokens = (total.cacheWriteTokens ?? 0) + (event.usage.cacheWriteTokens ?? 0);
+  }
+  return total;
+}

@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@harness/core": ["./packages/core/src/index.ts"],
+      "@harness/cli/args": ["./packages/cli/src/args.ts"]
+    }
+  },
+  "include": ["tests/**/*.ts", "packages/*/src/**/*.ts", "vitest.config.ts"]
+}

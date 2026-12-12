@@ -1,0 +1,129 @@
+# 测试指南
+
+## 1. 原则
+
+- **离线**：`pnpm test` 不访问网络、不需要 API key、不读写用户真实目录。
+- **行为优先**：断言“发生了什么”（事件、文件、退出码），不只断言最终字符串。
+- **确定性**：MockProvider 脚本化；时间/随机 id 不作为断言目标；临时目录隔离。
+- **快**：当前 41 个测试通常 5–20 秒（冷启动更慢）；bash 测试是主要耗时，避免 sleep。
+
+## 2. 测试分层
+
+| 层 | 文件 | 关注点 |
+| --- | --- | --- |
+| 纯函数/策略 | `tests/context.test.ts`、`tests/permissions.test.ts` | 预算、压缩、allow/ask/deny |
+| 工具集成 | `tests/tools.test.ts` | 文件读写、glob、bash、越界、截断 |
+| 会话 | `tests/session.test.ts` | append、恢复、损坏行、fork、id 校验 |
+| Agent 循环 | `tests/agent.test.ts` | 工具回传、拒绝、未知工具、maxSteps、中断、恢复 |
+| Provider | `tests/openai-provider.test.ts` | 请求映射、响应解析、HTTP 错误 |
+| CLI 参数 | `tests/cli-args.test.ts` | 参数解析、帮助文本 |
+
+## 3. MockProvider 用法
+
+脚本化 turn：
+
+```ts
+const provider = new MockProvider({
+  turns: [
+    { message: { role: "assistant", content: [
+      { type: "tool_call", id: "c1", name: "read", input: { path: "a.txt" } },
+    ] } },
+    { message: { role: "assistant", content: [{ type: "text", text: "done" }] } },
+  ],
+});
+```
+
+- 队列按顺序消费；用完后走启发式。
+- `provider.requests` 保留每次请求，可断言消息角色、工具 schema、system prompt。
+- 不要用 Mock 验证模型智能；它只验证循环与协议。
+
+## 4. 临时工作区
+
+```ts
+const workspace = createWorkspace();   // mkdtemp + realpath
+afterEach(() => workspace.cleanup());
+```
+
+- 用 `realpath` 后的路径作为 workspace，避免 Windows 8.3 短路径导致比较失败。
+- 所有文件操作在临时目录内；测试结束删除。
+- 不要依赖仓库里的 `package.json` 内容，除非测试目标就是它。
+
+## 5. Provider 测试
+
+注入 fake fetch：
+
+```ts
+const fetchImpl = (async (_url, init) => {
+  const body = JSON.parse(String(init?.body));
+  return new Response(JSON.stringify({ choices: [...] }), { status: 200 });
+}) as typeof fetch;
+
+const provider = new OpenAIProvider({ baseUrl, apiKey: "test", model: "m", fetchImpl });
+```
+
+断言：
+
+- URL 是否拼接正确（`/v1` 尾斜杠处理）。
+- system 消息是否在首位；assistant tool_calls 的 arguments 是否为 JSON 字符串；tool 消息的 `tool_call_id`。
+- 响应中的多个 tool_call、usage、finish_reason 映射。
+- HTTP 错误 → `ProviderError`，code 稳定。
+
+**不要**在测试里写真实 key 或请求真实端点。
+
+## 6. 会话断言
+
+- 读取 JSONL 行数，断言与内存事件数一致（append 的持久化承诺）。
+- 恢复后断言消息角色序列与关键字段，而不是整段 JSON 全等（时间戳会变）。
+- 损坏行：追加 `{not json}` 后恢复，断言事件数不丢、warning 被触发。
+- fork：断言新 id、`parentId`、复制前缀的消息一致。
+
+## 7. Windows 注意事项
+
+- bash 工具在 Windows 用 `cmd.exe`；测试命令避免 `echo -e`、单引号、反斜杠路径。
+- 路径比较统一小写（Windows 大小写不敏感），或使用 `realpath`。
+- 长路径/空格路径：临时目录可能包含短名；用 `realpath` 归一。
+- CI 上 Linux 与 Windows 行为差异：bash 测试只断言与平台无关的输出（`echo hello`、`node -p`）。
+
+## 8. 录制-回放（M5）
+
+目标：把一次真实轨迹变成可重复的测试。
+
+1. 从 `session.jsonl` 导出：user/assistant/tool_result，脱敏（key、绝对路径、私有代码）。
+2. 用 ReplayProvider 按顺序返回 assistant 消息；工具真实执行。
+3. 断言：最终文件、turn_end、工具调用序列；不断言时间戳。
+4. 存到 `tests/fixtures/trajectories/<name>.jsonl`；大文件用 Git LFS 或外部存储。
+
+风险：真实模型轨迹含有不确定性；只用于“工具/权限回归”，不用于“模型能力评测”。
+
+## 9. 评测（M5）
+
+结构：
+
+```
+tests/evals/
+  cases/*.json
+  fixtures/<case-id>/
+  runner.ts
+```
+
+运行：
+
+```bash
+pnpm eval                 # Mock，逻辑回归，CI 可跑
+HARNESS_EVAL_PROVIDER=openai pnpm eval -- --max-cost 2
+```
+
+断言分级：硬断言（turnEnd、文件内容、工具必须出现）失败即失败；软断言（步数、token、文本相似度）只报告。
+
+## 10. CI 建议
+
+```bash
+pnpm install --frozen-lockfile
+pnpm check          # typecheck + test
+pnpm build
+pnpm cli --headless "say hi"
+```
+
+- Node 24 与 Windows/Linux 双矩阵；macOS 可后置。
+- `pnpm test` 禁止真实网络；如果未来加入评测，单独 job、单独预算、默认不跑。
+- 失败时上传 `.harness/sessions` 与临时工作区（注意脱敏）。

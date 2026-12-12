@@ -1,0 +1,182 @@
+# 快速开始
+
+## 1. 环境要求
+
+| 组件 | 版本 | 说明 |
+| --- | --- | --- |
+| Node.js | **24 LTS 推荐**，最低 22.12 | 依赖 `node:fs.globSync`、内置 fetch；仓库在 24.24.0 上验证 |
+| pnpm | 10.x | workspace 与 `workspace:*` 协议 |
+| 操作系统 | Windows 10/11、macOS、Linux | 路径守卫针对 Windows 盘符做了处理；bash 工具在 Windows 用 `cmd.exe` |
+
+如果 `pnpm` 不在 PATH：
+
+```bash
+corepack enable          # Node 自带；或
+npm install -g pnpm@10   # 全局安装
+```
+
+本仓库的 `package.json` 固定 `packageManager: pnpm@10.18.3`，避免不同小版本产生不同 lockfile。
+
+## 2. 安装与第一次运行
+
+```bash
+git clone https://github.com/colinqd/harness.git
+cd harness
+pnpm install
+pnpm build
+pnpm test
+pnpm cli --headless "say hi"
+```
+
+没有 `OPENAI_API_KEY` 时，CLI 自动使用 MockProvider，输出 `hi`。这条路径不需要网络，适合验证环境。
+
+启动交互式 REPL：
+
+```bash
+pnpm dev
+```
+
+```
+harness 0.1.0 | M0
+session  20261212-120155-52b364
+provider mock (mock-1)
+workspace D:\Prog\harness\harness
+log      D:\Prog\harness\harness\.harness\sessions\20261212-120155-52b364.jsonl
+› 
+```
+
+REPL 命令：
+
+| 命令 | 作用 |
+| --- | --- |
+| `/help` | 命令列表 |
+| `/session` | 会话 id、日志路径、事件数、token |
+| `/history` | 最近 12 条消息预览 |
+| `/tools` | 内置工具、风险等级、说明 |
+| `/approve on\|off` | 本次会话自动批准开关 |
+| `/new` | 新建会话 |
+| `/exit` | 退出（日志已落盘） |
+
+Mock 模式下可以直接试工具循环：
+
+```
+› read package.json
+› list
+› glob **/*.ts
+› bash echo hello
+```
+
+写操作会触发审批（`/approve on` 或启动时 `--yes`）。
+
+## 3. 接入真实模型
+
+```bash
+export OPENAI_API_KEY=sk-...
+export OPENAI_BASE_URL=https://api.openai.com/v1   # 可选
+export MODEL=gpt-4o-mini                            # 可选
+pnpm cli --headless "列出 src 下的 TypeScript 文件"
+```
+
+兼容任意 OpenAI `/chat/completions` 网关（vLLM、LiteLLM、OpenRouter 等）。如果网关路径不是 `/v1`，把 `OPENAI_BASE_URL` 指到包含 `/v1` 的基地址。
+
+注意：
+
+- 工具调用依赖模型的 function calling 能力；不支持 tool call 的模型只会返回文本。
+- 没有密钥时会回退 mock 并在 stderr 警告；不要误以为在用真实模型。
+- provider 失败不会自动重试（M0），turn 直接失败并写 `error` 事件。
+
+## 4. 命令一览
+
+| 命令 | 作用 |
+| --- | --- |
+| `pnpm install` | 安装 workspace 依赖 |
+| `pnpm dev` | 启动 REPL（tsx，无需先 build） |
+| `pnpm cli --headless "..."` | 单次运行；`--yes` 自动批准工具 |
+| `pnpm cli --resume <id>` | 恢复会话并继续 |
+| `pnpm build` | `tsc -b`，输出 `packages/*/dist` |
+| `pnpm test` | vitest，全部离线 |
+| `pnpm test:watch` | 监听模式 |
+| `pnpm typecheck` | 源码 + 测试类型检查 |
+| `pnpm check` | typecheck + test |
+
+headless 示例：
+
+```bash
+pnpm cli --headless "say hi"
+pnpm cli --headless "list" --yes
+pnpm cli --headless "read package.json" --provider mock
+pnpm cli --headless "bash echo hello" --yes
+```
+
+CLI 参数完整列表见 `pnpm cli --help`。
+
+## 5. 环境变量
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | 无 | 存在时默认使用 OpenAI provider |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 兼容网关地址 |
+| `MODEL` / `HARNESS_MODEL` | `gpt-4o-mini` | 模型 id |
+| `HARNESS_PROVIDER` | 自动 | `openai` / `mock` |
+| `HARNESS_APPROVAL` | `ask` | `ask` / `allow` / `deny` |
+| `HARNESS_MAX_STEPS` | 24 | 每个 turn 的 provider 调用上限 |
+| `HARNESS_TOKEN_BUDGET` | 64000 | 上下文估算预算 |
+| `HARNESS_TOOL_OUTPUT_LIMIT` | 12000 | 工具结果字符上限，超出落盘 |
+| `HARNESS_SESSION_DIR` | `<workspace>/.harness/sessions` | 事件日志目录 |
+
+## 6. 目录导航
+
+```
+harness/
+  packages/
+    core/src/
+      agent/            主循环
+      context/          token 预算与压缩
+      permissions/      策略、审批、审计
+      providers/        OpenAI / Mock
+      session/          JSONL 事件、恢复、fork
+      tools/            注册表、路径/命令守卫、内置工具
+      config.ts         环境变量与默认值
+      types.ts          消息、工具、provider 接口
+    cli/src/            args / REPL / headless / 渲染
+  tests/                41 个离线行为测试
+  docs/
+    architecture/       设计文档（先读这里）
+    dev/                开发指南
+    decisions/          ADR
+  .harness/             运行时生成（gitignored）
+```
+
+更细的代码地图见 `docs/architecture/architecture.md` 第 6 节。
+
+## 7. 常见问题
+
+**`pnpm install` 报 `Unsupported engine`**
+Node 低于 22.12。升级 Node 或使用 nvm/fnm 切换；不要用 Node 18。
+
+**Windows 上 `pnpm dev` 中文乱码**
+把终端代码页设为 UTF-8（`chcp 65001`），或使用 Windows Terminal。源码与日志都是 UTF-8。
+
+**`pnpm cli` 打印的是 mock 回复**
+没有 `OPENAI_API_KEY`，或显式 `--provider mock`。看 stderr 是否有回退警告。
+
+**工具调用被拒绝**
+默认 `ask` 模式：headless 没有审批人，需要 `--yes`；REPL 输入 `y`，或 `/approve on`。`deny` 模式会拒绝所有中高风险工具。
+
+**bash 命令被拒绝（absolute path / parent-directory）**
+M0 的静态守卫不允许绝对路径、`..`、家目录引用。改用工作区内相对路径；这是限制，不是 bug。
+
+**会话在哪里**
+`<workspace>/.harness/sessions/<id>.jsonl`。REPL 启动时打印路径；`/session` 也能看到。删除该文件即删除会话。
+
+**能否在子目录运行**
+可以。`--cwd` 指定工作区根目录；默认是当前目录。工具与 bash 都以该目录为边界。
+
+**测试需要网络或密钥吗**
+不需要。MockProvider 与 fake fetch 覆盖全部测试；真实 provider 只在手动运行时使用。
+
+## 8. 下一步
+
+- 想改代码：读 `docs/dev/conventions.md` 与 `docs/dev/testing.md`。
+- 想理解设计：读 `docs/architecture/architecture.md`，再按 `docs/README.md` 的顺序。
+- 想知道还缺什么：读 `docs/dev/roadmap.md`。
