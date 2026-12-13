@@ -121,6 +121,7 @@ export function usage(): string {
     "  harness web                     read-only board for threads, automations and memory",
     "  harness doctor                  check node, git, key, gateway, worktree, .harness write access",
     "  harness mcp <list|tools|add|remove>   external MCP servers as mcp__<server>__<tool>",
+    "  harness init [--yes] [--force]       write a minimal .harness skeleton (config, pricing, skill, plugin, hook)",
     "  harness skills <list|show <name>>     SKILL.md discovery, frontmatter and body",
     "  harness plugins [list]                .harness/plugins/*.mjs tools as plugin__<plugin>__<tool>",
     "  harness thread logs <id>        print a thread event log",

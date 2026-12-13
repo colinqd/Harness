@@ -79,6 +79,13 @@ export class MockProvider implements Provider {
       const match = input.match(/^glob\s+(.+)$/i)!;
       return this.toolCall("glob", { pattern: match[1]!.trim() });
     }
+    // A plugin tool is only reachable if the mock can name it: this keeps a fresh
+    // `.harness/plugins` skeleton verifiable offline, without a key.
+    const wordCount = request.tools?.find((tool) => tool.name.endsWith("__word_count"));
+    if (wordCount) {
+      const match = input.match(/^(?:word count(?: of)?|count (?:the )?words in)\s+(.+)$/i);
+      if (match) return this.toolCall(wordCount.name, { path: match[1]!.trim() });
+    }
     if (/^bash\s+(.+)$/i.test(input)) {
       const match = input.match(/^bash\s+(.+)$/i)!;
       return this.toolCall("bash", { command: match[1]!.trim() });

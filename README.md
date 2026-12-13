@@ -3,7 +3,7 @@
 本地优先的终端编码代理骨架：**一次请求 → 模型 → 工具 → 权限 → 可恢复的事件日志**。M0/M0.5 用 TypeScript + Node 24 + pnpm workspace 实现，目标是先把“可信的一轮”和“可控的执行后端”跑通，再逐步加流式、硬隔离、扩展与编排。
 
 - 当前状态：**M0（骨架）/ M0.5（执行后端）已落地**，并补齐 L2 子代理、L3 队长/船员、L5 指令分层、L4 变更门禁、L6 自动化这几层
-- 测试：207 个离线测试，不需要网络或 API key（demo 默认 mock）
+- 测试：278 个离线测试，不需要网络或 API key（demo 默认 mock）
 - 运行时依赖：仅 `zod`
 - 文档：[docs/README.md](docs/README.md)
 
@@ -62,39 +62,79 @@ harness --headless "读 package.json 回答版本号" --model <id>
 
 ## 五分钟跑起来
 
-这台机器没有全局 pnpm，所以命令都写成 `npx --yes pnpm@10.18.3`；有全局 pnpm 时可以换成 `pnpm`。下面 1–4 步与门禁命令都在本机真跑过（Node 24、Windows），注释里是关键输出行；真实模型分支需要 key，本机没有，未实测。
+新仓库里三分钟能跑通一条闭环：`harness init` 生成骨架 → `doctor` 自检 → 看技能 → 用 mock 真的调一次插件工具 → 看全流程 demo。下面每条命令都在本机真跑过（Node 22.14、Windows，`HARNESS_FORCE_MOCK=1`），输出原样粘贴。
 
 ```bash
-# 1. 装依赖（Node >= 22.12）
+# 1. 在你的仓库根目录生成 .harness 骨架（已存在的文件不覆盖，--force 才覆盖）
+harness init --yes
+# wrote 7 file(s) into D:\tmp\quickstart
+#   + .harness/config.json          safety.mode = standard
+#   + .harness/pricing.json         内置档 + 怎么加模型的注释
+#   + .harness/AGENTS.md            项目规则模板
+#   + .harness/skills/example/SKILL.md
+#   + .harness/plugins/example.mjs  plugin__example__word_count（risk: low）
+#   + .harness/hooks/log-tools.mjs  preToolUse 只记录、不拦截
+#   + .harness/mcp.json             {"servers": []}
+# next: harness doctor / harness skills list / harness plugins list
+# keep generated state out of git: .harness/threads/ .harness/sessions/ .harness/gate/ .harness/automations.log
+
+# 2. 自检
+harness doctor
+# ok    node         v22.14.0 (needs >= 22.12)
+# ok    git          git version 2.54.0.windows.1; inside D:/tmp/quickstart
+# warn  api-key      OPENAI_API_KEY is not set; every command falls back to the mock provider
+# warn  gateway      skipped: no key to test with
+# ok    model-price  gpt-4o-mini → $0.15 in / $0.6 out / $0.075 cached per Mtok
+# ok    daemon       no lock: the automation daemon is not running
+# ok    worktree     git worktree add/remove works in a temp repository
+# ok    harness-dir  D:\tmp\quickstart\.harness is writable
+# 6 ok · 2 warn · 0 fail — nothing blocking
+
+# 3. 骨架里的技能立刻可见（三层发现、来源、when）
+harness skills list
+# workspace D:/tmp/quickstart
+# skills: 1
+# example              workspace .harness/skills/example/SKILL.md when=src/**
+#                      Example skill — replace it with the workflow this repo repeats
+
+# 4. 让 mock 真的调一次插件工具（不需要 key、不联网）
+harness --headless "word count of README.md"
+# [harness] 1 hook(s) loaded from .harness/hooks
+# [tool] plugin__example__word_count {"path":"README.md"}
+# [permission] plugin__example__word_count allowed: read-only tool
+#   5 words in README.md
+
+# 5. 一条命令看全流程：crew 线程 → 子代理 Report → 门禁批准 → 快进合并
+npx --yes pnpm@10.18.3 demo     # 源码仓库里；装好的包用 npx harness demo 不存在，改用仓库脚本
+# [1/5] crew thread th-... created and finished
+# [2/5] crew spawned a subagent and received its Report
+# [4/5] gate approved <sha> by demo (expires ...)
+# [5/5] fast-forward merged main -> <sha>
+```
+
+`init` 生成的骨架就是下面这些能力的样板：`skills/example`（技能）、`plugins/example.mjs`（工具）、`hooks/log-tools.mjs`（审计）、`mcp.json`（外部 server）、`pricing.json`（成本）、`AGENTS.md`（项目规则）。把它们当成可抄的起点，改一处就能用。
+
+`.gitignore` 建议只排除运行时产物，配置必须进 git：
+
+```gitignore
+.harness/threads/
+.harness/sessions/
+.harness/gate/
+.harness/automations.log
+```
+
+`init` 也会在输出里提示这四行；`.harness/config.json`、`pricing.json`、`mcp.json`、`AGENTS.md`、`skills/`、`plugins/`、`hooks/` 都应该保留（它们是团队共享的配置，不是本机状态）。
+
+### 从源码开发时
+
+```bash
+# 装依赖（Node >= 22.12）
 npx --yes pnpm@10.18.3 install --frozen-lockfile
 # Scope: all 3 workspace projects / Already up to date / Done in 2.8s using pnpm v10.18.3
 
-# 2. 一条命令看全流程：建 crew 线程 → 派子代理 → 报告 → 门禁批准 → 快进合并
-npx --yes pnpm@10.18.3 demo
-# provider: mock (no OPENAI_API_KEY; local mock mode)
-# workspace: .../harness-demo-... (README.md, package.json)
-# [1/5] crew thread th-... created and finished
-# [2/5] crew spawned a subagent and received its Report
-# [3/5] subagent report: subagent: README describes one module
-# [4/5] gate approved <sha> by demo (expires ...)
-# [5/5] fast-forward merged main -> <sha>
-
-# 3. 一句话任务（单次运行）
-npx --yes pnpm@10.18.3 cli --headless "say hi" --provider mock
-# hi
-
-# 4. 建一条线程，然后看它的事件日志
-npx --yes pnpm@10.18.3 cli thread new "say hi"
-# thread   th-...
-# status   idle
-# workspace .../.harness/threads/<id>/workspace
-# log      .../.harness/threads/<id>/events.jsonl
-# report   hi
-npx --yes pnpm@10.18.3 cli thread logs <thread-id>
-# {"type":"thread","v":1,...}
-# {"type":"task",...}
-# {"type":"run_started",...}
-# {"type":"report","report":{"conclusion":"hi",...}}
+# 用源码里的 CLI 跑上面同一套（--cwd 指到任意仓库）
+npx --yes pnpm@10.18.3 cli init --cwd /path/to/my-project --yes
+npx --yes pnpm@10.18.3 cli doctor --cwd /path/to/my-project
 ```
 
 跑一次门禁（在仓库内建一个临时 git 仓库，避免碰真实分支；`git config` 两行只是给临时仓库一个提交身份，有全局身份可跳过）：
@@ -193,6 +233,7 @@ npx --yes pnpm@10.18.3 demo
 | Hooks：`.harness/hooks/` 的 `preToolUse` / `postToolUse` / `userPrompt`、fail-closed、审计 | ✅ 库 + Agent 循环 |
 | 技能：三层发现（`.harness/skills` → `skills` → `~/.harness/skills`）、frontmatter、`when` 相关标注、`harness skills` | ✅ 库 + Agent 循环 + CLI |
 | 插件：`.harness/plugins/*.mjs` 的 `plugin__<plugin>__<tool>`、schema 子集校验、权限与超时 | ✅ 库 + `harness plugins` |
+| 上手：`harness init` 生成可抄的 `.harness` 骨架（config/pricing/AGENTS/skill/plugin/hook/mcp） | ✅ CLI + `tests/init.test.ts` |
 | 线程工作区：默认 `git worktree`（分支 `harness/<id>`）、`--workspace`、`thread rm` | ✅ |
 | 子代理（L2）：冷启动、深度 3、FIFO 3、失败 Report、artifacts 上报 | ✅ |
 | 队长/船员（L3）：Task/Report/ask/owner、独立线程、事件恢复 | ✅ 库 + `harness crew` |

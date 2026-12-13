@@ -40,6 +40,9 @@ export type ConfigOverrides = Partial<Omit<HarnessConfig, "safety">> & {
 };
 
 export const CONFIG_FILENAME = "harness.config.json";
+/** Preferred location; the root file stays supported for older checkouts. */
+export const CONFIG_PATH = [".harness", "config.json"] as const;
+export const CONFIG_DISPLAY = CONFIG_PATH.join("/");
 
 export const DEFAULT_SYSTEM_PROMPT = [
   "You are harness, a terminal coding agent running on the user's machine.",
@@ -137,21 +140,24 @@ export function loadConfig(
 }
 
 function readWorkspaceSafetyMode(workspace: string): SafetyMode | undefined {
-  const file = join(workspace, CONFIG_FILENAME);
-  if (!existsSync(file)) return undefined;
+  const preferred = join(workspace, ...CONFIG_PATH);
+  const legacy = join(workspace, CONFIG_FILENAME);
+  const file = existsSync(preferred) ? preferred : existsSync(legacy) ? legacy : undefined;
+  if (file === undefined) return undefined;
+  const label = file === preferred ? CONFIG_DISPLAY : CONFIG_FILENAME;
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(file, "utf8"));
   } catch (error) {
     throw new HarnessError(
-      `invalid ${CONFIG_FILENAME}: ${error instanceof Error ? error.message : String(error)}`,
+      `invalid ${label}: ${error instanceof Error ? error.message : String(error)}`,
       "config_invalid",
     );
   }
   const parsed = workspaceConfigSchema.safeParse(raw);
   if (!parsed.success) {
     throw new HarnessError(
-      `invalid ${CONFIG_FILENAME}: ${parsed.error.issues.map((issue) => issue.message).join("; ")}`,
+      `invalid ${label}: ${parsed.error.issues.map((issue) => issue.message).join("; ")}`,
       "config_invalid",
     );
   }

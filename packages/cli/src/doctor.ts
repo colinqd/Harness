@@ -113,7 +113,7 @@ export async function diagnose(deps: DoctorDeps = {}): Promise<DoctorCheck[]> {
   checks.push(checkNode(deps.nodeVersion ?? process.versions.node));
   checks.push(checkGit(run, workspace));
   checks.push(checkKey(env));
-  checks.push(await checkGateway(env, deps.fetchImpl, deps.model));
+  checks.push(await checkGateway(env, deps.fetchImpl, deps.model, workspace));
   checks.push(checkPrice(env, workspace, deps.model));
   checks.push(checkDaemon(workspace));
   checks.push(checkWorktree(run, deps.probeWorktree ?? true));
@@ -178,6 +178,7 @@ async function checkGateway(
   env: NodeJS.ProcessEnv,
   fetchImpl: typeof fetch | undefined,
   explicitModel: string | undefined,
+  workspace: string,
 ): Promise<DoctorCheck> {
   const key = env.OPENAI_API_KEY;
   if (key === undefined || key.trim() === "") {
@@ -290,7 +291,7 @@ async function checkGateway(
     };
   }
 
-  const pricing = loadPricing(process.cwd());
+  const pricing = loadPricing(workspace);
   const priced = models.filter((id) => pricing.priceFor(id) !== undefined).length;
   return {
     name: "gateway",

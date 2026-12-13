@@ -17,6 +17,38 @@ npm install -g pnpm@10   # 全局安装
 
 本仓库的 `package.json` 固定 `packageManager: pnpm@10.18.3`，避免不同小版本产生不同 lockfile。
 
+## 1.5 在新仓库里从零开始（`harness init`）
+
+装好之后，在自己的仓库根目录跑一次：
+
+```bash
+harness init --yes      # 已存在的文件不覆盖；--force 才覆盖
+```
+
+它写出一套最小可用骨架：`.harness/config.json`（`safety.mode: standard`）、`pricing.json`（内置价格 + 怎么加模型）、`AGENTS.md`（项目规则模板）、`skills/example/SKILL.md`（带 `name`/`description`/`when`）、`plugins/example.mjs`（`plugin__example__word_count`，`risk: low`）、`hooks/log-tools.mjs`（`preToolUse` 只记录不拦截）、`mcp.json`（空 `servers`）。
+
+生成后立刻可验证（都不需要 key）：
+
+```bash
+harness doctor
+harness skills list
+harness plugins list
+harness --headless "word count of README.md"
+```
+
+最后一条会用 mock provider 真的调到 `plugin__example__word_count`，输出 `<n> words in README.md`。
+
+`.gitignore` 只排除运行时产物，配置要进 git：
+
+```gitignore
+.harness/threads/
+.harness/sessions/
+.harness/gate/
+.harness/automations.log
+```
+
+`.harness/config.json`、`pricing.json`、`mcp.json`、`AGENTS.md`、`skills/`、`plugins/`、`hooks/` 都应保留（团队共享的配置，不是本机状态）。
+
 ## 2. 安装与第一次运行
 
 ```bash

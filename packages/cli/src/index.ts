@@ -25,8 +25,13 @@ import { runDoctorCommand } from "./doctor.js";
 import { runMcpCommand } from "./mcp.js";
 import { runSkillsCommand } from "./skills.js";
 import { runPluginsCommand } from "./plugins.js";
+import { runInitCommand } from "./init.js";
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  if (argv[0] === "init") {
+    return await runInitCommand(argv.slice(1), { interactive: Boolean(process.stdin.isTTY) });
+  }
+
   if (argv[0] === "skills") {
     return await runSkillsCommand(argv.slice(1));
   }
