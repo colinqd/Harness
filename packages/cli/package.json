@@ -9,5 +9,9 @@
   "main": "./dist/index.js",
   "dependencies": {
     "@harness/core": "workspace:*"
+  },
+  "exports": {
+    ".": "./dist/index.js",
+    "./runtime": "./dist/runtime.js"
   }
 }

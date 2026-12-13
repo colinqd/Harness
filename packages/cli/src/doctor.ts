@@ -201,6 +201,14 @@ async function checkGateway(
       };
     }
     if (probe.status === 401 || probe.status === 403) {
+      if (denialKind(probe.message) === "account") {
+        return {
+          name: "gateway",
+          status: "fail",
+          detail: `${baseUrl} refused ${model}: 账号分组或额度不足（HTTP ${probe.status}）`,
+          hint: "检查网关侧账号：分组权限、额度/余额；恢复后重跑 doctor（换令牌或分组也能解决）",
+        };
+      }
       return {
         name: "gateway",
         status: "fail",
@@ -233,6 +241,15 @@ async function checkGateway(
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
     if (code === "model_forbidden" || code === "model_list_empty") {
+      const message = error instanceof Error ? error.message : String(error);
+      if (denialKind(message) === "account") {
+        return {
+          name: "gateway",
+          status: "fail",
+          detail: `模型列表不可用：账号分组或额度不足（HTTP ${probeStatus(error) ?? "?"}）`,
+          hint: "检查网关侧账号：分组权限、额度/余额；恢复后重跑 doctor（换令牌或分组也能解决）",
+        };
+      }
       return {
         name: "gateway",
         status: "warn",
@@ -243,6 +260,14 @@ async function checkGateway(
     if (code === "model_list_failed") {
       const status = probeStatus(error);
       if (status === 401 || status === 403) {
+        if (denialKind(error instanceof Error ? error.message : String(error)) === "account") {
+          return {
+            name: "gateway",
+            status: "fail",
+            detail: `模型列表不可用：账号分组或额度不足（HTTP ${status}）`,
+            hint: "检查网关侧账号：分组权限、额度/余额；恢复后重跑 doctor（换令牌或分组也能解决）",
+          };
+        }
         return {
           name: "gateway",
           status: "warn",
@@ -276,6 +301,16 @@ async function checkGateway(
         ? ""
         : ` (${models.length - priced} would show \"unknown\" cost — add them to .harness/pricing.json)`),
   };
+}
+
+/**
+ * `无权访问 deepseek日卡 分组` is an account/quota problem: no model will work, no
+ * matter which id you pass. A plain 403 is a permission fact about /models only.
+ */
+function denialKind(text: string): "account" | "permission" {
+  return /分组|额度|欠费|余额|quota|balance|insufficient|group/i.test(text)
+    ? "account"
+    : "permission";
 }
 
 /** A 403 on /models is a permission fact, not a broken network, so the caller decides. */

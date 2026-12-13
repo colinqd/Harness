@@ -156,9 +156,33 @@ describe("harness doctor", () => {
     expect(body.summary.ok + body.summary.warn + body.summary.fail).toBe(body.checks.length);
     expect(existsSync(join(workspace.dir, ".harness"))).toBe(true);
   });
-it("treats a 403 on /models as a warning, not a dead network", async () => {
+  it("fails when the gateway denies the account group, not just the model list", async () => {
     const forbidden = (async () =>
       new Response(JSON.stringify({ error: { message: "无权访问 deepseek日卡 分组 (模型列表)" } }), {
+        status: 403,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+
+    const result = await capture(() =>
+      runDoctorCommand(["--json", "--cwd", workspace.dir], {
+        cwd: workspace.dir,
+        env: { OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: "https://gateway.example/v1" } as NodeJS.ProcessEnv,
+        fetchImpl: forbidden,
+      }),
+    );
+
+    expect(result.code).toBe(EXIT.environment);
+    const body = JSON.parse(result.stdout.trim()) as { checks: DoctorCheck[] };
+    const gateway = body.checks.find((check) => check.name === "gateway")!;
+    expect(gateway.status).toBe("fail");
+    expect(gateway.detail).toContain("账号分组或额度不足");
+    expect(gateway.detail).not.toContain("(模型列表)");
+    expect(gateway.hint).toContain("账号");
+  });
+
+  it("keeps a plain 403 on /models a warning, not a dead network", async () => {
+    const forbidden = (async () =>
+      new Response(JSON.stringify({ error: { message: "forbidden" } }), {
         status: 403,
         headers: { "content-type": "application/json" },
       })) as typeof fetch;
@@ -176,7 +200,6 @@ it("treats a 403 on /models as a warning, not a dead network", async () => {
     const gateway = body.checks.find((check) => check.name === "gateway")!;
     expect(gateway.status).toBe("warn");
     expect(gateway.detail).toContain("模型列表不可用");
-    expect(gateway.detail).not.toContain("(模型列表)");
     expect(gateway.hint).toContain("--model");
   });
 
