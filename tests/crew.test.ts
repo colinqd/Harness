@@ -95,7 +95,7 @@ describe("crew report", () => {
       conclusion: "子代理已完成",
       artifacts: [{ path: "packages/core/src/crew/types.ts", kind: "source", bytes: 2048 }],
       needs_parent: [],
-      cost: { inputTokens: 120, outputTokens: 40 },
+      cost: { tokens: 160, tokensByKind: { input: 120, output: 40, cached: 0 } },
     };
     expect(validateReport(valid).conclusion).toBe("子代理已完成");
 
@@ -114,7 +114,7 @@ describe("crew report", () => {
       conclusion: "实现完成",
       artifacts: [],
       needs_parent: [],
-      cost: { inputTokens: 0, outputTokens: 0 },
+      cost: { tokens: 0, tokensByKind: { input: 0, output: 0, cached: 0 } },
     };
     try {
       validateReport({ ...base, conclusion: "该用 SQLite 还是 JSONL？" });

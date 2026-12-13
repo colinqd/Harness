@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { artifactSchema } from "../artifacts/types.js";
+import { costSchema, type CostInfo } from "../cost.js";
 
 export const CREW_PROTOCOL_VERSION = 1 as const;
 
@@ -17,13 +18,9 @@ export const crewTaskSchema = z.object({
 export type CrewTaskInput = z.input<typeof crewTaskSchema>;
 export type CrewTask = z.infer<typeof crewTaskSchema>;
 
-export const crewCostSchema = z.object({
-  inputTokens: z.number().int().min(0).default(0),
-  outputTokens: z.number().int().min(0).default(0),
-  dollars: z.number().min(0).optional(),
-});
+export type CrewCost = CostInfo;
 
-export type CrewCost = z.infer<typeof crewCostSchema>;
+export const crewCostSchema = costSchema;
 
 export const crewAskOptionSchema = z.object({
   label: z.string().trim().min(1).max(40).describe("Short option label, plain text"),

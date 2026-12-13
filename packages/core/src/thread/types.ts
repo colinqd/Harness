@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EMPTY_COST, costSchema, tokensOf, type CostInfo } from "../cost.js";
 import type { Usage } from "../types.js";
 
 export const THREAD_STATUSES = ["working", "waiting", "idle", "failed", "archived"] as const;
@@ -34,19 +35,15 @@ export const askSchema = z
 export type Ask = z.infer<typeof askSchema>;
 export type AskInput = z.input<typeof askSchema>;
 
-export const threadCostSchema = z.object({
-  inputTokens: z.number().int().min(0).default(0),
-  outputTokens: z.number().int().min(0).default(0),
-  dollars: z.number().min(0).optional(),
-});
+export type ThreadCost = CostInfo;
 
-export type ThreadCost = z.infer<typeof threadCostSchema>;
+export { costSchema as threadCostSchema };
 
 export const reportSchema = z.object({
   conclusion: z.string().min(1),
   artifacts: z.array(z.string()).default([]),
   asks: z.array(askSchema).default([]),
-  cost: threadCostSchema.default({ inputTokens: 0, outputTokens: 0 }),
+  cost: costSchema.default(EMPTY_COST),
   notes: z.array(z.string()).default([]),
 });
 
@@ -54,10 +51,7 @@ export type Report = z.infer<typeof reportSchema>;
 export type ReportInput = z.input<typeof reportSchema>;
 
 export function usageToCost(usage: Usage | undefined): ThreadCost {
-  return {
-    inputTokens: usage?.inputTokens ?? 0,
-    outputTokens: usage?.outputTokens ?? 0,
-  };
+  return tokensOf(usage);
 }
 
 export function renderTask(task: Task): string {

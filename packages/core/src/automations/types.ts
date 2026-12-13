@@ -1,3 +1,5 @@
+import type { CostInfo } from "../cost.js";
+
 export type AutomationSpec =
   | { kind: "interval"; minutes: number }
   | { kind: "daily"; at: string; offsetMinutes: number };
@@ -10,6 +12,10 @@ export interface AutomationRecord {
   lastRunAt?: string;
   nextRunAt: string;
   runningSince?: string;
+  /** Thread created by the last run, kept so `auto status` can point at its log. */
+  lastRunThreadId?: string;
+  /** Cost of the last run; absent until a run finishes. */
+  lastRunCost?: CostInfo;
 }
 
 export type AutomationEvent =

@@ -3,7 +3,7 @@
 本地优先的终端编码代理骨架：**一次请求 → 模型 → 工具 → 权限 → 可恢复的事件日志**。M0/M0.5 用 TypeScript + Node 24 + pnpm workspace 实现，目标是先把“可信的一轮”和“可控的执行后端”跑通，再逐步加流式、硬隔离、扩展与编排。
 
 - 当前状态：**M0（骨架）/ M0.5（执行后端）已落地**，并补齐 L2 子代理、L3 队长/船员、L5 指令分层、L4 变更门禁、L6 自动化这几层
-- 测试：178 个离线测试，不需要网络或 API key（demo 默认 mock）
+- 测试：185 个离线测试，不需要网络或 API key（demo 默认 mock）
 - 运行时依赖：仅 `zod`
 - 文档：[docs/README.md](docs/README.md)
 
@@ -130,6 +130,7 @@ npx --yes pnpm@10.18.3 demo
 | 上下文：token 预算、微压缩、阈值压缩、大输出落盘 | ✅ |
 | Provider：OpenAI 兼容、Mock、无密钥回退 | ✅ |
 | CLI：REPL、headless、`--resume`、`--yes` | ✅ |
+| 成本：token 三类 + 价格表 + 父子汇总 + `unknown` | ✅ |
 | 子代理（L2）：冷启动、深度 3、FIFO 3、失败 Report、artifacts 上报 | ✅ |
 | 队长/船员（L3）：Task/Report/ask/owner、独立线程、事件恢复 | ✅ 库 + `harness crew` |
 | 指令分层（L5）：会话/AGENTS.md/规则/全局、预算截断、技能索引 | ✅ 库 + Agent 循环 + `harness instructions` |
@@ -202,7 +203,7 @@ packages/
   core/    agent, context, permissions, providers, sandbox, session, tools, thread, subagents, crew, instructions, gate, artifacts, automations
   cli/     args, REPL, headless, rendering, crew, gate, automations, instructions
 scripts/   sandbox-poc, demo
-tests/     178 个离线行为测试
+tests/     185 个离线行为测试
 docs/      architecture / dev / decisions
 ```
 

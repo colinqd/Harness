@@ -86,7 +86,7 @@ harness auto tick        # 手动推一次，测试与排错用
 
 ```bash
 harness auto daemon --interval 30s   # 常驻，SIGINT/SIGTERM 优雅退出
-harness auto status                  # daemon 是否在跑 + 每条自动化的 next/last/running
+harness auto status                  # daemon 是否在跑 + 每条自动化的 next/last/cost/running
 ```
 
 - **单实例锁**：`.harness/automations.pid` 写 `{ pid, startedAt }`；启动时探活（`process.kill(pid, 0)`），活跃就拒绝并打印现有 pid，进程不存在则接管旧锁。退出（含 SIGINT/SIGTERM）删锁。

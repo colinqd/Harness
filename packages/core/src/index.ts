@@ -46,6 +46,27 @@ export {
 } from "./providers/openai.js";
 export { SseDecoder } from "./providers/sse.js";
 export {
+  EMPTY_COST,
+  addCost,
+  costSchema,
+  formatCost,
+  formatDollars,
+  sumCosts,
+  tokensOf,
+  type CostInfo,
+  type TokensByKind,
+} from "./cost.js";
+export {
+  BUILTIN_PRICING,
+  PRICING_FILE,
+  costOf,
+  dollarsFor,
+  loadPricing,
+  withPrice,
+  type ModelPrice,
+  type PriceTable,
+} from "./pricing.js";
+export {
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_POLICY,
   DEFAULT_TIMEOUT_MS,

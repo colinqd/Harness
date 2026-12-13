@@ -2,9 +2,13 @@ import { readFileSync } from "node:fs";
 import {
   CHILD_SYSTEM_PROMPT,
   ThreadRuntime,
+  formatCost,
   loadConfig,
+  loadPricing,
+  costOf,
   renderTask,
-  usageToCost,
+  sumCosts,
+  type HarnessConfig,
   type Provider,
   type TaskInput,
   type ThreadRunner,
@@ -50,7 +54,7 @@ export async function runThreadCommand(argv: string[]): Promise<number> {
         boundaries: [],
         prerequisites: [],
       };
-      const thread = runtime.createThread({ title: goal, task, runner: providerRunner(provider) });
+      const thread = runtime.createThread({ title: goal, task, runner: providerRunner(provider, config) });
       await runtime.whenIdle();
       const status = runtime.getStatus(thread.id);
       const report = runtime.reportFor(thread.id);
@@ -60,7 +64,7 @@ export async function runThreadCommand(argv: string[]): Promise<number> {
           `status   ${status.status}`,
           `workspace ${status.workspace}`,
           `log      ${status.eventLogPath}`,
-          ...(report ? [`report   ${report.conclusion}`] : []),
+          ...(report ? [`report   ${report.conclusion}`, `cost     ${formatCost(status.cost)}`] : []),
           "",
         ].join("\n"),
       );
@@ -106,10 +110,11 @@ export async function runThreadCommand(argv: string[]): Promise<number> {
       }
       const lines = threads.map((thread) => {
         const parent = thread.parentId ? ` parent=${thread.parentId}` : "";
-        const cost = `in=${thread.cost.inputTokens} out=${thread.cost.outputTokens}`;
-        return `${thread.id}  ${thread.status.padEnd(7)}  ${cost}  ${thread.title}${parent}`;
+        return `${thread.id}  ${thread.status.padEnd(7)}  ${formatCost(thread.cost)}  ${thread.title}${parent}`;
       });
-      process.stdout.write(`${lines.join("\n")}\n`);
+      // Only top-level threads are summed: a parent already includes its children.
+      const total = sumCosts(threads.filter((thread) => !thread.parentId).map((thread) => thread.cost));
+      process.stdout.write(`${lines.join("\n")}\n\ntotal  ${formatCost(total)}\n`);
       return 0;
     }
     default:
@@ -118,10 +123,10 @@ export async function runThreadCommand(argv: string[]): Promise<number> {
   }
 }
 
-function providerRunner(provider: Provider): ThreadRunner {
+function providerRunner(provider: Provider, config: HarnessConfig): ThreadRunner {
   return async (thread, task, signal) => {
     if (!task) {
-      return { conclusion: "(child received no Task)", artifacts: [], asks: [], cost: { inputTokens: 0, outputTokens: 0 }, notes: [] };
+      return { conclusion: "(child received no Task)", artifacts: [], asks: [], notes: [] };
     }
     const completion = await provider.complete({
       system: CHILD_SYSTEM_PROMPT,
@@ -134,11 +139,14 @@ function providerRunner(provider: Provider): ThreadRunner {
       .map((block) => (block.type === "text" ? block.text : ""))
       .join("\n")
       .trim();
+    const pricing = loadPricing(config.workspace);
+    const cost = costOf(completion.usage, provider.model, pricing);
+    thread.append({ type: "provider_usage", usage: completion.usage ?? { inputTokens: 0, outputTokens: 0 }, model: provider.model, cost });
     return {
       conclusion: text.length > 0 ? text : "(child produced no text)",
       artifacts: [thread.workspace],
       asks: [],
-      cost: usageToCost(completion.usage),
+      cost,
       notes: [],
     };
   };

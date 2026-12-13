@@ -6,6 +6,7 @@ import { HarnessError } from "../errors.js";
 import { PermissionEngine } from "../permissions/engine.js";
 import { createSafetyPolicy } from "../permissions/safety.js";
 import type { SessionEventInput } from "../session/event-log.js";
+import { costOf, loadPricing, type PriceTable } from "../pricing.js";
 import { SessionStore, type Session } from "../session/store.js";
 import { SubagentPool } from "../subagents/pool.js";
 import { createSpawnSubagentTool } from "../subagents/tool.js";
@@ -82,6 +83,7 @@ export class CrewRuntime {
   private readonly config: HarnessConfig;
   private readonly provider: Provider;
   private readonly sessions: SessionStore;
+  private readonly pricing: PriceTable;
   private readonly records = new Map<string, CrewRecord>();
   private readonly now: () => Date;
 
@@ -90,6 +92,7 @@ export class CrewRuntime {
     this.config = options.config;
     this.provider = options.provider;
     this.sessions = new SessionStore(options.config.sessionDir);
+    this.pricing = loadPricing(this.config.workspace);
     this.maxCrewDepth = normalizeDepth(options.maxCrewDepth ?? DEFAULT_MAX_CREW_DEPTH);
     this.now = options.now ?? (() => new Date());
     this.askTtlSeconds = positive(options.askTtlSeconds ?? DEFAULT_ASK_TTL_SECONDS, "ask ttl");
@@ -131,7 +134,7 @@ export class CrewRuntime {
         return outcome.report.conclusion;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const report = failureReport(message, record.asks, record.artifacts);
+        const report = failureReport(message, record.asks, record.artifacts, undefined, this.provider.model, this.pricing);
         record.report = report;
         record.failed = true;
         done.resolve(report);
@@ -431,7 +434,7 @@ export class CrewRuntime {
     const result = await agent.runTurn(renderCrewBrief(task), { ...(signal ? { signal } : {}) });
     if (result.reason !== "completed") {
       return {
-        report: failureReport(result.reason, record.asks, record.artifacts, result.usage),
+        report: failureReport(result.reason, record.asks, record.artifacts, result.usage, this.provider.model, this.pricing),
         failed: true,
       };
     }
@@ -440,7 +443,7 @@ export class CrewRuntime {
         conclusion: result.text.trim() === "" ? "(crew produced no text)" : result.text.trim(),
         artifacts: record.artifacts,
         needs_parent: [],
-        cost: usageCost(result.usage),
+        cost: session.cost(this.pricing),
         asks: record.asks,
       },
       failed: false,
@@ -549,23 +552,22 @@ function failureReport(
   reason: string,
   asks: CrewAsk[],
   artifacts: Artifact[],
-  usage?: Usage,
+  usage: Usage | undefined,
+  model: string,
+  pricing: PriceTable,
 ): CrewReport {
   const detail = reason.trim() === "" ? "unknown error" : reason;
   return {
     conclusion: `crew thread failed: ${detail}`,
     artifacts,
     needs_parent: [detail],
-    cost: usageCost(usage),
+    cost: usageCost(usage, model, pricing),
     asks,
   };
 }
 
-function usageCost(usage: Usage | undefined): CrewCost {
-  return {
-    inputTokens: usage?.inputTokens ?? 0,
-    outputTokens: usage?.outputTokens ?? 0,
-  };
+function usageCost(usage: Usage | undefined, model: string, pricing: PriceTable): CrewCost {
+  return costOf(usage, model, pricing);
 }
 
 function normalizeDepth(value: number): number {

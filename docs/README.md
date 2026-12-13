@@ -49,6 +49,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 | permissions | ✅ 已按报告对齐 | guardrails-report 的 7 个结论见第 9 节；safety.mode 四档见第 3.1 节 |
 | session-and-trajectory | ✅ 已实现 | JSONL、恢复、fork |
 | multi-agent-threads | ✅ 最小骨架 | ThreadRuntime/CLI/并发上限/重启恢复；跨机器未做 |
+| cost | ✅ 可用 | `docs/architecture/cost-and-pricing.md`；价格表 + unknown 规则 + 父子汇总 |
 | providers | ✅ 可用 | OpenAI 兼容（含 SSE 流式、超时与重试）、mock |
 | sandbox-backend | ✅ M0.5 | SandboxBackend + restricted-direct；硬隔离 M2 |
 | extensions | 🧭 设计 | 静态扩展已实现；hook/插件未实现 |
@@ -62,7 +63,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 | getting-started | ✅ 可用 | 命令已在 Node 24.24.0 上验证 |
 | conventions | ✅ 可用 | 团队约定 |
 | roadmap | 🧭 计划 | 随实现更新 |
-| testing | ✅ 可用 | 178 个离线测试 |
+| testing | ✅ 可用 | 185 个离线测试 |
 | ADR 0001–0005 | ✅ 已接受 | 决策与代价 |
 
 标记含义：✅ 与代码一致；🧭 有设计、部分实现；🚧 只有计划，不要按它写代码。

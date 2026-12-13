@@ -5,6 +5,7 @@ import {
   Scheduler,
   ThreadRuntime,
   describeSpec,
+  formatCost,
   loadConfig,
   parseDaily,
   parseInterval,
@@ -95,6 +96,7 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
             describeSpec(record.spec).padEnd(16),
             `next ${record.nextRunAt}`,
             record.lastRunAt ? `last ${record.lastRunAt}` : "last (never)",
+            record.lastRunCost ? `cost ${formatCost(record.lastRunCost)}` : "",
             record.runningSince ? `running since ${record.runningSince}` : "",
           ]
             .filter((part) => part !== "")
@@ -171,6 +173,7 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
             describeSpec(record.spec),
             `next ${record.nextRunAt}`,
             record.lastRunAt ? `last ${record.lastRunAt}` : "last (never)",
+            record.lastRunCost ? `cost ${formatCost(record.lastRunCost)}` : "cost (unknown)",
             record.runningSince ? `running since ${record.runningSince}` : "idle",
           ].join("  ") + "\n",
         );

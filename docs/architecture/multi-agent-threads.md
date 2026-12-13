@@ -22,7 +22,7 @@
 | 事件日志 | 通常没有独立可恢复日志，只回摘要 | 每条线程一个 JSONL：`.harness/threads/<id>/events.jsonl` |
 | 上下文 | 父的上下文可能被注入子过程 | 父只拿到 Report，不共享子上下文 |
 | 生命周期 | 随父 turn 存活 | 可 waiting/idle，跨 turn、跨进程恢复 |
-| 成本 | 汇总到父 | 每线程独立统计，Report 带成本 |
+| 成本 | 汇总到父 | 每线程独立统计，Report 带成本；父的 `cost` 含全部子孙，`ownCost` 只含自己 |
 | 唤醒 | 父等待子返回 | 事件驱动：消息 / 子完成 / 定时器 |
 | 失败 | 父看到异常或空结果 | 子写 `failure`，父收到失败 Report，不会静默 |
 
@@ -96,7 +96,7 @@ stateDiagram-v2
 | `child_ask` | `childId,askId,ask` | 父收到 ask |
 | `ask_resolved` | `askId,decision,answer?` | 子记录 ask 已解决 |
 | `ask_answered` / `ask_escalated` | `childId,askId,...` | 父自答 / 上报给用户 |
-| `provider_usage` | `usage,cost?` | 成本来源（可选；Report.cost 也可） |
+| `provider_usage` | `usage,model?,cost?` | 成本来源；`model` 让混合模型的线程能逐条定价（见 cost-and-pricing.md） |
 | `archived` | `reason?` | 终态 |
 
 没有调度数据库：`waiting + timerAt` 就是定时器；`listThreads()` 扫描目录即可重建所有线程。

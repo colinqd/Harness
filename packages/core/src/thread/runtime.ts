@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { HarnessError } from "../errors.js";
 import type { ThreadWorkspaceKind } from "./events.js";
+import { loadPricing } from "../pricing.js";
 import { Thread, ThreadStore, newThreadId, type ThreadInfo, type ThreadMessage } from "./store.js";
 import {
   askSchema,
@@ -81,7 +82,7 @@ export class ThreadRuntime {
   constructor(options: ThreadRuntimeOptions) {
     this.workspaceRoot = resolve(options.workspaceRoot);
     this.threadRoot = resolve(options.threadRoot ?? join(this.workspaceRoot, ".harness", "threads"));
-    this.store = new ThreadStore(this.threadRoot);
+    this.store = new ThreadStore(this.threadRoot, { pricing: loadPricing(this.workspaceRoot) });
     this.maxConcurrent = normalizeConcurrency(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT);
     this.now = options.now ?? (() => new Date());
   }
@@ -240,7 +241,7 @@ export class ThreadRuntime {
       conclusion: `child thread failed: ${message}`,
       artifacts: [],
       asks: [],
-      cost: thread.cost,
+      cost: this.store.info(thread).cost,
       notes: [message],
     };
     this.notifyParent(thread, { ok: false, error: message, report });

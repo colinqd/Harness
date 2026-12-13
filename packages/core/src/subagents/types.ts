@@ -1,13 +1,10 @@
 import { z } from "zod";
 import { artifactSchema } from "../artifacts/types.js";
+import { EMPTY_COST, costSchema, type CostInfo } from "../cost.js";
 
-export const subagentCostSchema = z.object({
-  inputTokens: z.number().int().min(0).default(0),
-  outputTokens: z.number().int().min(0).default(0),
-  dollars: z.number().min(0).optional(),
-});
+export type SubagentCost = CostInfo;
 
-export type SubagentCost = z.infer<typeof subagentCostSchema>;
+export { costSchema as subagentCostSchema };
 
 export const spawnSubagentInputSchema = z.object({
   task: z.string().min(1).describe("The self-contained task the subagent must complete"),
@@ -26,7 +23,7 @@ export const subagentReportSchema = z.object({
   conclusion: z.string().min(1),
   artifacts: z.array(artifactSchema).default([]),
   needs_parent: z.array(z.string()).default([]),
-  cost: subagentCostSchema.default({ inputTokens: 0, outputTokens: 0 }),
+  cost: costSchema.default(EMPTY_COST),
 });
 
 export type SubagentReport = z.infer<typeof subagentReportSchema>;

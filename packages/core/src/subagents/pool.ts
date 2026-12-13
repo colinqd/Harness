@@ -3,11 +3,12 @@ import type { Artifact } from "../artifacts/types.js";
 import { HarnessError } from "../errors.js";
 import { Agent } from "../agent/agent.js";
 import type { HarnessConfig } from "../config.js";
+import { costOf, loadPricing, type PriceTable } from "../pricing.js";
 import { PermissionEngine } from "../permissions/engine.js";
 import { createSafetyPolicy } from "../permissions/safety.js";
 import { SessionStore, type Session } from "../session/store.js";
 import { createDefaultRegistry } from "../tools/index.js";
-import type { Provider, Usage } from "../types.js";
+import type { Provider } from "../types.js";
 import { createSpawnSubagentTool } from "./tool.js";
 import {
   SUBAGENT_SYSTEM_PROMPT,
@@ -23,6 +24,8 @@ export interface SubagentPoolOptions {
   config: HarnessConfig;
   provider: Provider;
   sessionStore?: SessionStore;
+  /** Defaults to the workspace price table (.harness/pricing.json plus builtin). */
+  pricing?: PriceTable;
   maxConcurrent?: number;
   maxDepth?: number;
 }
@@ -72,6 +75,7 @@ export class SubagentPool {
   readonly maxDepth: number;
   private readonly config: HarnessConfig;
   private readonly provider: Provider;
+  private readonly pricing: PriceTable;
   private readonly sessions: SessionStore;
   private readonly maxConcurrent: number;
   private readonly queue: SubagentJob[] = [];
@@ -80,6 +84,7 @@ export class SubagentPool {
   constructor(options: SubagentPoolOptions) {
     this.config = options.config;
     this.provider = options.provider;
+    this.pricing = options.pricing ?? loadPricing(options.config.workspace);
     this.sessions = options.sessionStore ?? new SessionStore(options.config.sessionDir);
     this.maxConcurrent = normalizeLimit(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT, "concurrency");
     this.maxDepth = normalizeLimit(options.maxDepth ?? DEFAULT_MAX_DEPTH, "depth");
@@ -191,21 +196,21 @@ export class SubagentPool {
           conclusion: result.text.trim(),
           artifacts,
           needs_parent: [],
-          cost: usageCost(result.usage),
+          cost: childSession.cost(this.pricing),
         };
       } else if (result.reason === "completed") {
         failed = true;
         error = "subagent produced no text; it did not return a Report";
-        report = failureReport(error, args.max_steps, result.usage, artifacts);
+        report = failureReport(error, args.max_steps, childSession.cost(this.pricing), artifacts);
       } else {
         failed = true;
         error = result.reason;
-        report = failureReport(result.reason, args.max_steps, result.usage, artifacts);
+        report = failureReport(result.reason, args.max_steps, childSession.cost(this.pricing), artifacts);
       }
     } catch (caught) {
       failed = true;
       error = caught instanceof Error ? caught.message : String(caught);
-      report = failureReport(error, args.max_steps, childSession.usage(), artifacts);
+      report = failureReport(error, args.max_steps, childSession.cost(this.pricing), artifacts);
     }
 
     options.onReport?.({ ...info, report, failed, ...(error ? { error } : {}) });
@@ -230,20 +235,18 @@ function parseSpawnInput(input: SpawnSubagentInput): SpawnSubagentArgs {
   }
 }
 
-function failureReport(reason: string, maxSteps: number, usage: Usage, artifacts: Artifact[]): SubagentReport {
+function failureReport(
+  reason: string,
+  maxSteps: number,
+  cost: SubagentCost,
+  artifacts: Artifact[],
+): SubagentReport {
   const detail = reason === "max_steps" ? `max_steps (${maxSteps})` : reason;
   return {
     conclusion: `subagent failed: ${detail}`,
     artifacts,
     needs_parent: [detail],
-    cost: usageCost(usage),
-  };
-}
-
-function usageCost(usage: Usage): SubagentCost {
-  return {
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
+    cost,
   };
 }
 

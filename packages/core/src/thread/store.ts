@@ -11,6 +11,8 @@ import {
   type ThreadStartEvent,
   type ThreadWorkspaceKind,
 } from "./events.js";
+import { addCost, EMPTY_COST, tokensOf, type CostInfo } from "../cost.js";
+import { costOf, loadPricing, type PriceTable } from "../pricing.js";
 import type { Report, Task, ThreadCost, ThreadStatus } from "./types.js";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -33,7 +35,10 @@ export interface ThreadInfo {
   model: string;
   status: ThreadStatus;
   events: number;
+  /** This thread plus every child thread, which is what a parent's spend really is. */
   cost: ThreadCost;
+  /** This thread alone, excluding children. */
+  ownCost: ThreadCost;
   eventLogPath: string;
   updatedAt: string;
 }
@@ -129,34 +134,17 @@ export class Thread {
     return status;
   }
 
-  get cost(): ThreadCost {
-    let inputTokens = 0;
-    let outputTokens = 0;
-    let dollars: number | undefined;
-    let sawUsage = false;
-
+  /** Own cost; pass the workspace price table to get dollars, otherwise tokens only. */
+  cost(pricing?: PriceTable): ThreadCost {
+    let total: CostInfo | undefined;
     for (const event of this._events) {
       if (event.type !== "provider_usage") continue;
-      sawUsage = true;
-      inputTokens += event.usage.inputTokens;
-      outputTokens += event.usage.outputTokens;
-      if (event.cost?.dollars !== undefined) dollars = (dollars ?? 0) + event.cost.dollars;
+      const priced = pricing ? costOf(event.usage, event.model ?? this.model, pricing) : tokensOf(event.usage);
+      total = addCost(total, priced);
     }
-
-    if (!sawUsage) {
-      const report = this.report();
-      if (report) {
-        inputTokens = report.cost.inputTokens;
-        outputTokens = report.cost.outputTokens;
-        dollars = report.cost.dollars;
-      }
-    }
-
-    return {
-      inputTokens,
-      outputTokens,
-      ...(dollars !== undefined ? { dollars } : {}),
-    };
+    if (total) return total;
+    const report = this.report();
+    return report ? report.cost : EMPTY_COST;
   }
 
   task(): Task | undefined {
@@ -220,9 +208,11 @@ export class Thread {
 
 export class ThreadStore {
   readonly root: string;
+  private readonly pricing: PriceTable;
 
-  constructor(root: string) {
+  constructor(root: string, options: { pricing?: PriceTable } = {}) {
     this.root = resolve(root);
+    this.pricing = options.pricing ?? loadPricing(inferWorkspace(this.root));
   }
 
   create(options: ThreadCreateOptions): Thread {
@@ -263,6 +253,14 @@ export class ThreadStore {
   }
 
   list(): ThreadInfo[] {
+    return rollUpCosts(this.readAll()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  info(thread: Thread): ThreadInfo {
+    return rollUpCosts([this.baseInfo(thread)])[0]!;
+  }
+
+  private readAll(): ThreadInfo[] {
     if (!existsSync(this.root)) return [];
     const infos: ThreadInfo[] = [];
     for (const name of readdirSync(this.root)) {
@@ -273,16 +271,17 @@ export class ThreadStore {
         const { events } = parseThreadFile(readFileSync(path, "utf8"));
         const header = events.find(isThreadStart);
         if (!header) continue;
-        infos.push(this.info(new Thread(header.id, path, events)));
+        infos.push(this.baseInfo(new Thread(header.id, path, events)));
       } catch {
         continue;
       }
     }
-    return infos.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return infos;
   }
 
-  info(thread: Thread): ThreadInfo {
+  private baseInfo(thread: Thread): ThreadInfo {
     const header = thread.startEvent()!;
+    const own = thread.cost(this.pricing);
     return {
       id: header.id,
       title: header.title,
@@ -292,7 +291,8 @@ export class ThreadStore {
       model: header.model,
       status: thread.status,
       events: thread.events.length,
-      cost: thread.cost,
+      cost: own,
+      ownCost: own,
       eventLogPath: thread.path,
       updatedAt: statSync(thread.path).mtime.toISOString(),
     };
@@ -302,6 +302,33 @@ export class ThreadStore {
     if (!ID_PATTERN.test(id)) throw new HarnessError(`invalid thread id: ${id}`, "thread_id");
     return join(this.root, id, "events.jsonl");
   }
+}
+
+/** Adds every descendant's cost to its parent, so a parent reports what it actually spent. */
+export function rollUpCosts(infos: ThreadInfo[]): ThreadInfo[] {
+  const byParent = new Map<string, ThreadInfo[]>();
+  for (const info of infos) {
+    if (!info.parentId) continue;
+    const siblings = byParent.get(info.parentId) ?? [];
+    siblings.push(info);
+    byParent.set(info.parentId, siblings);
+  }
+  const totals = new Map<string, CostInfo>();
+  const totalFor = (info: ThreadInfo): CostInfo => {
+    const cached = totals.get(info.id);
+    if (cached) return cached;
+    let total = info.ownCost;
+    for (const child of byParent.get(info.id) ?? []) total = addCost(total, totalFor(child));
+    totals.set(info.id, total);
+    return total;
+  };
+  return infos.map((info) => ({ ...info, cost: totalFor(info) }));
+}
+
+/** Threads live in `<workspace>/.harness/threads`; pricing sits next to that tree. */
+function inferWorkspace(root: string): string {
+  const nested = resolve(root, "..", "..");
+  return nested === root ? root : nested;
 }
 
 export function newThreadId(now = new Date()): string {

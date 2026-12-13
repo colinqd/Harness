@@ -4,6 +4,7 @@ import type { HarnessConfig } from "../config.js";
 import { HarnessError } from "../errors.js";
 import { PermissionEngine } from "../permissions/engine.js";
 import { createSafetyPolicy } from "../permissions/safety.js";
+import { costOf, loadPricing, type PriceTable } from "../pricing.js";
 import { SessionStore } from "../session/store.js";
 import { ThreadRuntime, type ThreadRunner } from "../thread/runtime.js";
 import type { Thread } from "../thread/store.js";
@@ -11,6 +12,7 @@ import { createDefaultRegistry } from "../tools/index.js";
 import type { Provider } from "../types.js";
 import { nextRunAt, dueSlots } from "./schedule.js";
 import { AutomationStore } from "./store.js";
+import type { CostInfo } from "../cost.js";
 import type { AutomationEvent, AutomationRecord, AutomationSpec, AutomationTickResult } from "./types.js";
 
 export type AutomationRunner = (prompt: string, thread: Thread) => Promise<string>;
@@ -37,6 +39,7 @@ export class Scheduler {
   private readonly runner?: AutomationRunner;
   private readonly now: () => Date;
   private readonly sessions: SessionStore;
+  private readonly pricing: PriceTable;
   private readonly records: AutomationRecord[];
   private readonly pending = new Map<string, Promise<void>>();
 
@@ -48,6 +51,7 @@ export class Scheduler {
     this.runner = options.runner;
     this.now = options.now ?? (() => new Date());
     this.sessions = new SessionStore(options.config.sessionDir);
+    this.pricing = loadPricing(options.config.workspace);
     this.records = this.store.load();
   }
 
@@ -156,12 +160,22 @@ export class Scheduler {
   }
 
   private async runOnce(record: AutomationRecord): Promise<void> {
+    let threadId: string | undefined;
+    let cost: CostInfo | undefined;
     await new Promise<void>((resolve, reject) => {
       const runner: ThreadRunner = async (thread, _task, signal) => {
+        threadId = thread.id;
         try {
-          const text = await this.runPrompt(record.prompt, thread, signal);
+          const outcome = await this.runPrompt(record.prompt, thread, signal);
+          cost = outcome.cost;
           resolve();
-          return text;
+          return {
+            conclusion: outcome.text.trim() === "" ? "(automation produced no text)" : outcome.text,
+            artifacts: [],
+            asks: [],
+            ...(outcome.cost ? { cost: outcome.cost } : {}),
+            notes: [],
+          };
         } catch (error) {
           reject(error);
           throw error;
@@ -173,10 +187,20 @@ export class Scheduler {
         runner,
       });
     });
+    const current = this.records.find((item) => item.id === record.id);
+    if (!current) return;
+    if (threadId) current.lastRunThreadId = threadId;
+    const reported = cost ?? (threadId ? this.runtime.store.open(threadId).cost(this.pricing) : undefined);
+    if (reported) current.lastRunCost = reported;
+    this.store.save(this.records);
   }
 
-  private async runPrompt(prompt: string, thread: Thread, signal: AbortSignal): Promise<string> {
-    if (this.runner) return await this.runner(prompt, thread);
+  private async runPrompt(
+    prompt: string,
+    thread: Thread,
+    signal: AbortSignal,
+  ): Promise<{ text: string; cost?: CostInfo }> {
+    if (this.runner) return { text: await this.runner(prompt, thread) };
     const config: HarnessConfig = {
       ...this.config,
       workspace: thread.workspace,
@@ -197,7 +221,7 @@ export class Scheduler {
       session,
     });
     const result = await agent.runTurn(prompt, { signal });
-    return result.text;
+    return { text: result.text, cost: costOf(result.usage, this.provider.model, this.pricing) };
   }
 
   private find(id: string): AutomationRecord {

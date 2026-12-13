@@ -1,7 +1,9 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
+import { addCost, EMPTY_COST, tokensOf, type CostInfo } from "../cost.js";
 import { HarnessError } from "../errors.js";
+import { costOf, type PriceTable } from "../pricing.js";
 import type { SafetyMode, SafetyModeSource } from "../permissions/safety.js";
 import type { Message, Usage } from "../types.js";
 import {
@@ -70,6 +72,25 @@ export class Session {
 
   usage(): Usage {
     return totalUsage(this._events);
+  }
+
+  /**
+   * Everything this session spent: its own turns plus the reports of subagents it
+   * spawned (which already include their own children). Dollars stay absent unless
+   * every contributing model has a price.
+   */
+  cost(pricing?: PriceTable): CostInfo {
+    const model = this.startEvent()?.model ?? "";
+    let total: CostInfo | undefined;
+    for (const event of this._events) {
+      if (event.type === "assistant_message" && event.usage) {
+        const priced = pricing ? costOf(event.usage, event.model ?? model, pricing) : tokensOf(event.usage);
+        total = addCost(total, priced);
+      } else if (event.type === "subagent_report") {
+        total = addCost(total, event.report.cost);
+      }
+    }
+    return total ?? EMPTY_COST;
   }
 
   startEvent(): SessionStartEvent | undefined {

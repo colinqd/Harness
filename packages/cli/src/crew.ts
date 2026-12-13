@@ -1,4 +1,4 @@
-import { CrewRuntime, ThreadRuntime, loadConfig, type CrewTaskInput } from "@harness/core";
+import { CrewRuntime, ThreadRuntime, formatCost, loadConfig, type CrewTaskInput } from "@harness/core";
 import { createProvider } from "./runtime.js";
 
 export const CREW_USAGE = [
@@ -59,7 +59,7 @@ export async function runCrewCommand(argv: string[]): Promise<number> {
       `artifacts   ${report.artifacts.length > 0 ? report.artifacts.join(", ") : "(none)"}`,
       `needs       ${report.needs_parent.length > 0 ? report.needs_parent.join("; ") : "(none)"}`,
       `asks        ${report.asks.length}`,
-      `cost        in=${report.cost.inputTokens} out=${report.cost.outputTokens}`,
+      `cost        ${formatCost(report.cost)}`,
       "",
     ].join("\n"),
   );

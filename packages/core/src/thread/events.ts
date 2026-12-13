@@ -118,6 +118,8 @@ export interface AskEscalatedEvent extends ThreadEventBase {
 export interface ProviderUsageEvent extends ThreadEventBase {
   type: "provider_usage";
   usage: Usage;
+  /** Model that produced this usage; mixed-model threads need it to price each turn. */
+  model?: string;
   cost?: ThreadCost;
 }
 
