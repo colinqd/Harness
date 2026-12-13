@@ -16,7 +16,9 @@
     "cli": "tsx --tsconfig tsconfig.dev.json packages/cli/src/index.ts",
     "sandbox:poc": "tsx --tsconfig tsconfig.dev.json scripts/sandbox-poc.ts",
     "check": "pnpm typecheck && pnpm test",
-    "demo": "tsx --tsconfig tsconfig.dev.json scripts/demo.ts"
+    "demo": "tsx --tsconfig tsconfig.dev.json scripts/demo.ts",
+    "pack": "node scripts/pack.mjs",
+    "pack:smoke": "node scripts/pack-smoke.mjs"
   },
   "devDependencies": {
     "@harness/cli": "workspace:*",

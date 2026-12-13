@@ -32,3 +32,9 @@ jobs:
         run: npx --yes pnpm@10.18.3 test
         env:
           CI: "true"
+
+      # Package acceptance: npm pack, offline install, then npx harness.
+      - name: Pack smoke
+        run: npx --yes pnpm@10.18.3 pack:smoke
+        env:
+          CI: "true"

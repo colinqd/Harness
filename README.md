@@ -7,6 +7,53 @@
 - 运行时依赖：仅 `zod`
 - 文档：[docs/README.md](docs/README.md)
 
+## 安装与使用
+
+harness 可以当普通 npm 包安装，也可以从源码跑。
+
+### 1. 用 npx（不安装）
+
+```bash
+npx harness --headless "say hi" --provider mock
+# hi
+```
+
+`npx` 会临时下载并运行包里的 `harness` bin（带 shebang 的 `bin/harness.js`），不污染全局。
+
+### 2. 全局安装
+
+```bash
+npm install -g harness
+harness --headless "say hi" --provider mock   # hi
+harness                                        # 进 REPL
+harness --version
+```
+
+要求 Node >= 22.12；运行时依赖只有 `zod`（打包时已内置，安装时不需要再拉依赖树）。
+
+### 3. 从源码跑（开发用）
+
+```bash
+npx --yes pnpm@10.18.3 install --frozen-lockfile
+npx --yes pnpm@10.18.3 dev                     # tsx 直跑 REPL
+npx --yes pnpm@10.18.3 build                   # tsc -b，产物在 packages/*/dist
+npx --yes pnpm@10.18.3 pack:smoke              # 打包 → 离线安装 → npx 冒烟
+# [pack-smoke] build / pack / install / npx harness … / pack smoke ok
+```
+
+`pack:smoke` 是真·端到端验收：先 `scripts/pack.mjs` 把 workspace 拼成一个自包含包（cli + core + 内置 `zod`，跨包导入改成相对路径），再 `npm pack` 出 tgz，在临时目录里离线 `npm i`，最后跑 `npx harness --headless "say hi" --provider mock` 并断言输出 `hi`。CI 每次都会跑这一步。
+
+### 4. 接真实模型
+
+```bash
+export OPENAI_API_KEY=sk-...
+export OPENAI_BASE_URL=https://gateway.example/v1   # 可选，含 /v1
+harness models                                      # 看这个令牌能用哪些模型
+harness --headless "读 package.json 回答版本号" --model <id>
+```
+
+没有 key 时一切命令自动回退 mock，不会联网；`HARNESS_FORCE_MOCK=1` 可以在有 key 的机器上强制 mock。
+
 ## 五分钟跑起来
 
 这台机器没有全局 pnpm，所以命令都写成 `npx --yes pnpm@10.18.3`；有全局 pnpm 时可以换成 `pnpm`。下面 1–4 步与门禁命令都在本机真跑过（Node 24、Windows），注释里是关键输出行；真实模型分支需要 key，本机没有，未实测。

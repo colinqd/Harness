@@ -155,6 +155,7 @@ pnpm cli --headless "列出 src 下的 TypeScript 文件"
 | `pnpm cli thread logs <id>` | 打印线程 JSONL 事件日志 |
 | `pnpm cli thread cancel <id>` | 取消运行/排队中的线程 |
 | `pnpm build` | `tsc -b`，输出 `packages/*/dist` |
+| `pnpm pack:smoke` | 打包 → 离线安装 → `npx harness` 冒烟（见 [packaging](packaging.md)） |
 | `pnpm test` | vitest，全部离线 |
 | `pnpm test:watch` | 监听模式 |
 | `pnpm typecheck` | 源码 + 测试类型检查 |
