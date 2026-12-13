@@ -18,7 +18,9 @@ import {
   type AutomationSpec,
   type HarnessConfig,
 } from "@harness/core";
+import { writeJsonLine } from "./exit.js";
 import { setupProvider } from "./runtime.js";
+import { readAutomations } from "./web/board.js";
 
 export const AUTO_USAGE = [
   "automation commands:",
@@ -40,6 +42,7 @@ export const AUTO_USAGE = [
 
 export async function runAutoCommand(argv: string[]): Promise<number> {
   const [action, ...rest] = argv;
+  const json = rest.includes("--json");
   if (action === undefined || action === "help" || action === "--help") {
     process.stdout.write(AUTO_USAGE);
     return action === undefined ? 2 : 0;
@@ -56,6 +59,7 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
   let printService = false;
   for (let index = 0; index < rest.length; index += 1) {
     const token = rest[index]!;
+    if (token === "--json") continue;
     if (token === "--cwd") cwd = rest[(index += 1)];
     else if (token.startsWith("--cwd=")) cwd = token.slice("--cwd=".length);
     else if (token === "--every") every = rest[(index += 1)];
@@ -114,6 +118,10 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
     }
     case "list": {
       const records = manager.list();
+      if (json) {
+        writeJsonLine({ automations: readAutomations(baseConfig.workspace) });
+        return 0;
+      }
       if (records.length === 0) {
         process.stdout.write("(no automations)\n");
         return 0;

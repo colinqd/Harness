@@ -44,7 +44,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
 
   if (argv[0] === "thread" || argv[0] === "threads") {
-    return await runThreadCommand(argv[0] === "threads" ? ["list"] : argv.slice(1));
+    return await runThreadCommand(argv[0] === "threads" ? ["list", ...argv.slice(1)] : argv.slice(1));
   }
 
   const { args, errors } = parseArgs(argv);

@@ -22,6 +22,7 @@
 | CLI 渲染 | `tests/render.test.ts` | 增量文本只打印一次、重试提示一行 |
 | CLI 模型解析 | `tests/cli-model-paths.test.ts` | thread/crew 走同一工厂、检测模型写进事件、403 → failed |
 | 自动化服务定义 | `tests/service.test.ts` | systemd/launchd/schtasks 关键字段、非支持平台报错、`--write` 不覆盖 |
+| CLI 契约 | `tests/cli-json-exit.test.ts` | 五类 `--json` 字段、0/1/2/3 退出码、无 stack、环境错误提示 |
 | Web 看板 | `tests/web.test.ts` | 列表/单线程接口字段、事件顺序、写入 405、HTML 转义、端口占用、空工作区 |
 | 线程工作区 | `tests/thread-workspace.test.ts` | 仓库内默认 worktree 与新分支、crew 同样、非仓库退化+提示、`--workspace` 覆盖、`thread rm` 清理 |
 | 记忆 | `tests/memory.test.ts` | 增删查、标签过滤、层优先级、预算截断标注、坏行跳过 |

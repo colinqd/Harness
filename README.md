@@ -50,6 +50,7 @@ export OPENAI_API_KEY=sk-...
 export OPENAI_BASE_URL=https://gateway.example/v1   # 可选，含 /v1
 harness models                                      # 看这个令牌能用哪些模型
 harness web                                         # 只读看板：线程/自动化/记忆，默认 127.0.0.1:7788
+harness threads --json | jq -r '.threads[] | select(.status=="failed") | .id'   # 管道用：一行 JSON + 退出码 0/1/2/3
 harness --headless "读 package.json 回答版本号" --model <id>
 ```
 

@@ -1,4 +1,5 @@
 import { formatPrice, listRemoteModels, loadPricing } from "@harness/core";
+import { EXIT, describeError, exitCodeFor, hasJsonFlag, writeJsonLine } from "./exit.js";
 
 export const MODELS_USAGE = [
   "usage: harness models [--base-url <url>]",
@@ -16,12 +17,16 @@ export interface ModelsCommandDeps {
 }
 
 export async function runModelsCommand(argv: string[], deps: ModelsCommandDeps = {}): Promise<number> {
+  const json = hasJsonFlag(argv);
   let baseUrl: string | undefined;
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
     if (token === "--help" || token === "-h") {
       process.stdout.write(MODELS_USAGE);
       return 0;
+    }
+    if (token === "--json") {
+      continue;
     }
     if (token === "--base-url") {
       baseUrl = argv[index + 1];
@@ -43,10 +48,10 @@ export async function runModelsCommand(argv: string[], deps: ModelsCommandDeps =
   const env = deps.env ?? process.env;
   const apiKey = env.OPENAI_API_KEY;
   if (!apiKey) {
-    process.stdout.write(
-      "未配置 OPENAI_API_KEY：设置 key（可选 OPENAI_BASE_URL 指向网关）后再运行 harness models。\n",
+    process.stderr.write(
+      "error: OPENAI_API_KEY is not set — export OPENAI_API_KEY=sk-... (optional: OPENAI_BASE_URL=https://your-gateway/v1), then run harness models\n",
     );
-    return 1;
+    return EXIT.environment;
   }
   const url = baseUrl ?? env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
   const pricing = loadPricing(deps.cwd ?? process.cwd());
@@ -57,6 +62,18 @@ export async function runModelsCommand(argv: string[], deps: ModelsCommandDeps =
       baseUrl: url,
       ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     });
+    if (json) {
+      writeJsonLine({
+        gateway: url,
+        models: models.map((id) => {
+          const price = pricing.priceFor(id);
+          return { id, price: price ? formatPrice(price) : null };
+        }),
+        count: models.length,
+        ...(pricing.warning ? { warning: pricing.warning } : {}),
+      });
+      return 0;
+    }
     process.stdout.write(`gateway ${url}\n`);
     if (pricing.warning) process.stderr.write(`[harness] ${pricing.warning}\n`);
     for (const id of models) {
@@ -67,7 +84,7 @@ export async function runModelsCommand(argv: string[], deps: ModelsCommandDeps =
     process.stdout.write(`(${models.length} model${models.length === 1 ? "" : "s"}; pass --model <id> to use one)\n`);
     return 0;
   } catch (error) {
-    process.stderr.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
-    return 1;
+    process.stderr.write(`error: ${describeError(error)}\n`);
+    return exitCodeFor(error);
   }
 }

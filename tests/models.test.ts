@@ -104,14 +104,19 @@ describe("harness models", () => {
   it("says the key is missing instead of guessing", async () => {
     const previous = process.env.OPENAI_API_KEY;
     delete process.env.OPENAI_API_KEY;
-    const spy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {
       const code = await runModelsCommand([], { fetchImpl: neverFetch });
-      const output = spy.mock.calls.map((call) => String(call[0])).join("");
-      expect(code).toBe(1);
-      expect(output).toContain("未配置 OPENAI_API_KEY");
+      const output = stderr.mock.calls.map((call) => String(call[0])).join("");
+      // a missing key is an environment problem (3), not a failed task (1)
+      expect(code).toBe(3);
+      expect(output).toContain("OPENAI_API_KEY");
+      expect(output).toContain("export OPENAI_API_KEY");
+      expect(stdout.mock.calls).toHaveLength(0);
     } finally {
-      spy.mockRestore();
+      stdout.mockRestore();
+      stderr.mockRestore();
       if (previous !== undefined) process.env.OPENAI_API_KEY = previous;
     }
   });

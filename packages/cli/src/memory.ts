@@ -1,4 +1,5 @@
 import { MemoryStore, renderEntry } from "@harness/core";
+import { writeJsonLine } from "./exit.js";
 
 export const MEMORY_USAGE = [
   "memory commands:",
@@ -48,6 +49,10 @@ export async function runMemoryCommand(argv: string[], deps: MemoryCommandDeps =
     }
     case "list": {
       const entries = flags.tag ? store.byTag(flags.tag) : store.list();
+      if (flags.json) {
+        writeJsonLine({ entries, path: store.path });
+        return 0;
+      }
       if (entries.length === 0) {
         process.stdout.write(flags.tag ? `(no entries tagged ${flags.tag})\n` : "(no memory entries)\n");
         return 0;
@@ -89,6 +94,7 @@ export async function runMemoryCommand(argv: string[], deps: MemoryCommandDeps =
 
 interface MemoryFlags {
   words: string[];
+  json?: boolean;
   tags: string[];
   tag?: string;
   cwd?: string;
@@ -100,6 +106,10 @@ function parseFlags(argv: string[]): MemoryFlags {
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
     const inline = token.includes("=") ? token.slice(token.indexOf("=") + 1) : undefined;
+    if (token === "--json") {
+      flags.json = true;
+      continue;
+    }
     if (token === "--tag" || token.startsWith("--tag=")) {
       const value = inline ?? argv[(index += 1)];
       if (!value) {

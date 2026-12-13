@@ -1,4 +1,5 @@
 import { CrewRuntime, ThreadRuntime, formatCost, type CrewTaskInput } from "@harness/core";
+import { EXIT, writeJsonLine } from "./exit.js";
 import { setupProvider } from "./runtime.js";
 
 export const CREW_USAGE = [
@@ -14,6 +15,7 @@ export interface CrewCommandDeps {
 
 export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {}): Promise<number> {
   const [action, ...rest] = argv;
+  const json = rest.includes("--json");
   if (action === undefined || action === "help" || action === "--help") {
     process.stdout.write(CREW_USAGE);
     return action === undefined ? 2 : 0;
@@ -29,6 +31,9 @@ export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {})
   const words: string[] = [];
   for (let index = 0; index < rest.length; index += 1) {
     const token = rest[index]!;
+    if (token === "--json") {
+      continue;
+    }
     if (token === "--cwd") {
       cwd = rest[index + 1];
       index += 1;
@@ -62,7 +67,7 @@ export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {})
   });
   const config = setup.config;
   const provider = setup.provider;
-  process.stdout.write(`provider ${provider.id} (${provider.model})\n`);
+  if (!json) process.stdout.write(`provider ${provider.id} (${provider.model})\n`);
 
   const runtime = new ThreadRuntime({ workspaceRoot: config.workspace });
   const crew = new CrewRuntime({ runtime, config, provider });
@@ -79,6 +84,22 @@ export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {})
   }
 
   const report = result.report;
+  if (json) {
+    writeJsonLine({
+      threadId: result.threadId,
+      status: result.failed ? "failed" : "idle",
+      failed: result.failed,
+      workspace: spawned.workspace,
+      workspaceKind: spawned.workspaceKind,
+      conclusion: report.conclusion,
+      artifacts: report.artifacts,
+      needs: report.needs_parent,
+      asks: report.asks.length,
+      cost: report.cost,
+      costText: formatCost(report.cost),
+    });
+    return result.failed ? EXIT.task : EXIT.ok;
+  }
   process.stdout.write(
     [
       `thread      ${result.threadId}`,
@@ -91,5 +112,5 @@ export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {})
       "",
     ].join("\n"),
   );
-  return result.failed ? 1 : 0;
+  return result.failed ? EXIT.task : EXIT.ok;
 }

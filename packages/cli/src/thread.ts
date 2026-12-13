@@ -13,7 +13,9 @@ import {
   type TaskInput,
   type ThreadRunner,
 } from "@harness/core";
+import { writeJsonLine, type ExitCode } from "./exit.js";
 import { setupProvider } from "./runtime.js";
+import { toRow } from "./web/board.js";
 
 export const THREAD_USAGE = [
   "thread commands:",
@@ -163,12 +165,19 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
         process.stdout.write("no threads\n");
         return 0;
       }
+      // Only top-level threads are summed: a parent already includes its children.
+      const total = sumCosts(threads.filter((thread) => !thread.parentId).map((thread) => thread.cost));
+      if (flags.json) {
+        writeJsonLine({
+          threads: threads.map(toRow),
+          total: { cost: total, text: formatCost(total) },
+        });
+        return 0;
+      }
       const lines = threads.map((thread) => {
         const parent = thread.parentId ? ` parent=${thread.parentId}` : "";
         return `${thread.id}  ${thread.status.padEnd(7)}  ${formatCost(thread.cost)}  ${thread.title}${parent}`;
       });
-      // Only top-level threads are summed: a parent already includes its children.
-      const total = sumCosts(threads.filter((thread) => !thread.parentId).map((thread) => thread.cost));
       process.stdout.write(`${lines.join("\n")}\n\ntotal  ${formatCost(total)}\n`);
       return 0;
     }
@@ -180,6 +189,7 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
 
 interface ThreadFlags {
   words: string[];
+  json: boolean;
   model?: string;
   cwd?: string;
   workspace?: string;
@@ -187,9 +197,13 @@ interface ThreadFlags {
 }
 
 function parseThreadFlags(argv: string[]): ThreadFlags {
-  const flags: ThreadFlags = { words: [] };
+  const flags: ThreadFlags = { words: [], json: false };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
+    if (token === "--json") {
+      flags.json = true;
+      continue;
+    }
     const take = (): string | undefined => (token.includes("=") ? token.slice(token.indexOf("=") + 1) : argv[(index += 1)]);
     if (token === "--model" || token.startsWith("--model=")) {
       const value = take();
