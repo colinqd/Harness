@@ -1,0 +1,212 @@
+import { randomBytes } from "node:crypto";
+import { Agent } from "../agent/agent.js";
+import type { HarnessConfig } from "../config.js";
+import { HarnessError } from "../errors.js";
+import { PermissionEngine } from "../permissions/engine.js";
+import { createSafetyPolicy } from "../permissions/safety.js";
+import { SessionStore } from "../session/store.js";
+import { ThreadRuntime, type ThreadRunner } from "../thread/runtime.js";
+import type { Thread } from "../thread/store.js";
+import { createDefaultRegistry } from "../tools/index.js";
+import type { Provider } from "../types.js";
+import { nextRunAt, dueSlots } from "./schedule.js";
+import { AutomationStore } from "./store.js";
+import type { AutomationEvent, AutomationRecord, AutomationSpec, AutomationTickResult } from "./types.js";
+
+export type AutomationRunner = (prompt: string, thread: Thread) => Promise<string>;
+
+export interface SchedulerOptions {
+  store: AutomationStore;
+  runtime: ThreadRuntime;
+  config: HarnessConfig;
+  provider: Provider;
+  runner?: AutomationRunner;
+  now?: () => Date;
+}
+
+const AUTOMATION_SYSTEM_PROMPT = [
+  "You are a scheduled automation in the harness.",
+  "Run the prompt, keep the workspace consistent, and answer with one conclusion.",
+].join("\n");
+
+export class Scheduler {
+  readonly store: AutomationStore;
+  private readonly runtime: ThreadRuntime;
+  private readonly config: HarnessConfig;
+  private readonly provider: Provider;
+  private readonly runner?: AutomationRunner;
+  private readonly now: () => Date;
+  private readonly sessions: SessionStore;
+  private readonly records: AutomationRecord[];
+  private readonly pending = new Map<string, Promise<void>>();
+
+  constructor(options: SchedulerOptions) {
+    this.store = options.store;
+    this.runtime = options.runtime;
+    this.config = options.config;
+    this.provider = options.provider;
+    this.runner = options.runner;
+    this.now = options.now ?? (() => new Date());
+    this.sessions = new SessionStore(options.config.sessionDir);
+    this.records = this.store.load();
+  }
+
+  list(): AutomationRecord[] {
+    return [...this.records];
+  }
+
+  add(input: { prompt: string; spec: AutomationSpec; enabled?: boolean }): AutomationRecord {
+    const prompt = input.prompt.trim();
+    if (prompt === "") {
+      throw new HarnessError("automation prompt must not be empty", "automation_spec");
+    }
+    const record: AutomationRecord = {
+      id: `auto-${randomBytes(4).toString("hex")}`,
+      prompt,
+      spec: input.spec,
+      enabled: input.enabled ?? true,
+      nextRunAt: nextRunAt(input.spec, this.now()).toISOString(),
+    };
+    this.records.push(record);
+    this.store.save(this.records);
+    return record;
+  }
+
+  remove(id: string): boolean {
+    const index = this.records.findIndex((record) => record.id === id);
+    if (index < 0) return false;
+    this.records.splice(index, 1);
+    this.store.save(this.records);
+    return true;
+  }
+
+  setEnabled(id: string, enabled: boolean): AutomationRecord {
+    const record = this.find(id);
+    record.enabled = enabled;
+    this.store.save(this.records);
+    return record;
+  }
+
+  /** Fire every automation whose nextRunAt is due. Runs are dispatched, not awaited. */
+  tick(at: Date = this.now()): AutomationTickResult {
+    const result: AutomationTickResult = { fired: [], skipped: [], caughtUp: [] };
+    let changed = false;
+    for (const record of this.records) {
+      if (!record.enabled) continue;
+      if (Date.parse(record.nextRunAt) > at.getTime()) continue;
+
+      if (record.runningSince) {
+        const reason = `previous run still running since ${record.runningSince}`;
+        this.emit({ type: "automation_skipped", id: record.id, at: at.toISOString(), reason });
+        record.nextRunAt = nextRunAt(record.spec, at).toISOString();
+        result.skipped.push(record.id);
+        changed = true;
+        continue;
+      }
+
+      const missed = dueSlots(record.spec, new Date(record.nextRunAt), at);
+      if (missed > 1) {
+        this.emit({ type: "automation_caught_up", id: record.id, at: at.toISOString(), missed });
+        result.caughtUp.push(record.id);
+      }
+
+      record.lastRunAt = at.toISOString();
+      record.nextRunAt = nextRunAt(record.spec, at).toISOString();
+      record.runningSince = at.toISOString();
+      this.emit({
+        type: "automation_fired",
+        id: record.id,
+        at: at.toISOString(),
+        nextRunAt: record.nextRunAt,
+      });
+      result.fired.push(record.id);
+      changed = true;
+      this.dispatch(record);
+    }
+    if (changed) this.store.save(this.records);
+    return result;
+  }
+
+  events(): AutomationEvent[] {
+    return this.store.readEvents();
+  }
+
+  async whenIdle(): Promise<void> {
+    while (this.pending.size > 0) {
+      await Promise.allSettled([...this.pending.values()]);
+    }
+  }
+
+  private dispatch(record: AutomationRecord): void {
+    const job = (async () => {
+      try {
+        await this.runOnce(record);
+      } catch {
+        // the thread records its own failure; automation state still clears below
+      } finally {
+        const current = this.records.find((item) => item.id === record.id);
+        if (current) {
+          current.runningSince = undefined;
+          this.store.save(this.records);
+        }
+        this.pending.delete(record.id);
+      }
+    })();
+    this.pending.set(record.id, job);
+  }
+
+  private async runOnce(record: AutomationRecord): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const runner: ThreadRunner = async (thread, _task, signal) => {
+        try {
+          const text = await this.runPrompt(record.prompt, thread, signal);
+          resolve();
+          return text;
+        } catch (error) {
+          reject(error);
+          throw error;
+        }
+      };
+      this.runtime.createThread({
+        title: `automation ${record.id}`.slice(0, 80),
+        task: { goal: record.prompt, completionCriteria: ["return one conclusion"] },
+        runner,
+      });
+    });
+  }
+
+  private async runPrompt(prompt: string, thread: Thread, signal: AbortSignal): Promise<string> {
+    if (this.runner) return await this.runner(prompt, thread);
+    const config: HarnessConfig = {
+      ...this.config,
+      workspace: thread.workspace,
+      systemPrompt: AUTOMATION_SYSTEM_PROMPT,
+    };
+    const session = this.sessions.create({
+      workspace: thread.workspace,
+      provider: this.provider.id,
+      model: this.provider.model,
+      safetyMode: this.config.safety.mode,
+      safetySource: this.config.safety.source,
+    });
+    const agent = new Agent({
+      config,
+      provider: this.provider,
+      tools: createDefaultRegistry({ maxOutputChars: this.config.toolOutputLimit }),
+      permissions: new PermissionEngine({ policy: createSafetyPolicy({ mode: config.safety.mode }) }),
+      session,
+    });
+    const result = await agent.runTurn(prompt, { signal });
+    return result.text;
+  }
+
+  private find(id: string): AutomationRecord {
+    const record = this.records.find((item) => item.id === id);
+    if (!record) throw new HarnessError(`unknown automation: ${id}`, "automation_unknown");
+    return record;
+  }
+
+  private emit(event: AutomationEvent): void {
+    this.store.appendEvent(event);
+  }
+}

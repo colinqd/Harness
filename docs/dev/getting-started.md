@@ -216,12 +216,13 @@ harness/
       crew/             L3 Task/Report/ask/owner 契约与校验
       instructions/     指令分层、glob 作用域、预算截断、技能索引
       gate/             变更门禁、local 适配器、GitHub 空壳
+      automations/      间隔/每日调度、持久化、tick 去重与补偿
       tools/            注册表、路径/命令守卫、内置工具
       config.ts         环境变量与默认值
       types.ts          消息、工具、provider 接口
     cli/src/            args / REPL / headless / 渲染
   scripts/              sandbox-poc
-  tests/                135 个离线行为测试
+  tests/                141 个离线行为测试
   docs/
     architecture/       设计文档（先读这里）
     dev/                开发指南

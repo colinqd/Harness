@@ -56,11 +56,12 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 | crew-protocol | 🧭 部分 | L3 契约 + spawn_crew_thread 接线已实现；CLI 与 ask 超时未做 |
 | instructions | 🧭 部分 | L5 分层加载器已接 Agent 循环与 instructions 子命令；hook/远程未做 |
 | change-gate | 🧭 部分 | L4 本地门禁 + 令牌事件化 + CLI + demo；GitHub 适配器未实现 |
+| automations | 🧭 部分 | L6 间隔/每日调度、文件持久化、重叠跳过与停机补偿；无常驻进程 |
 | observability-and-eval | 🚧 计划 | M5 |
 | getting-started | ✅ 可用 | 命令已在 Node 24.24.0 上验证 |
 | conventions | ✅ 可用 | 团队约定 |
 | roadmap | 🧭 计划 | 随实现更新 |
-| testing | ✅ 可用 | 135 个离线测试 |
+| testing | ✅ 可用 | 141 个离线测试 |
 | ADR 0001–0005 | ✅ 已接受 | 决策与代价 |
 
 标记含义：✅ 与代码一致；🧭 有设计、部分实现；🚧 只有计划，不要按它写代码。

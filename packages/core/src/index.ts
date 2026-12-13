@@ -99,3 +99,5 @@ export * from "./instructions/index.js";
 export * from "./gate/index.js";
 
 export * from "./artifacts/index.js";
+
+export * from "./automations/index.js";
