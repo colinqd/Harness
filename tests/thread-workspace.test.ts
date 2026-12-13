@@ -108,6 +108,28 @@ describe("thread and crew workspaces", () => {
     }
   });
 
+  it("records why a worktree failed instead of silently using a directory", () => {
+    const repo = createRepo();
+    try {
+      // a branch with the thread id already exists, so `git worktree add -b` fails
+      git(repo.dir, ["branch", "harness/th-clash"]);
+      const runtime = new ThreadRuntime({ workspaceRoot: repo.dir });
+      const thread = runtime.createThread({
+        id: "th-clash",
+        title: "t",
+        task: { goal: "g", completionCriteria: ["c"] },
+        runner,
+      });
+
+      expect(thread.workspaceKind).toBe("directory");
+      const fallback = thread.events.find((event) => event.type === "workspace_fallback");
+      expect(fallback).toMatchObject({ type: "workspace_fallback", path: thread.workspace });
+      expect(fallback && "reason" in fallback ? fallback.reason : "").toContain("already exists");
+    } finally {
+      repo.cleanup();
+    }
+  });
+
   it("honours --workspace over both defaults", async () => {
     const repo = createRepo();
     const chosen = createWorkspace();

@@ -26,6 +26,13 @@ export interface TaskEvent extends ThreadEventBase {
   task: Task;
 }
 
+export interface WorkspaceFallbackEvent extends ThreadEventBase {
+  type: "workspace_fallback";
+  path: string;
+  /** git's own message; a fallback without a reason is a silent bug. */
+  reason: string;
+}
+
 export interface WaitingEvent extends ThreadEventBase {
   type: "waiting";
   reason: string;
@@ -131,6 +138,7 @@ export interface ArchivedEvent extends ThreadEventBase {
 export type ThreadEvent =
   | ThreadStartEvent
   | TaskEvent
+  | WorkspaceFallbackEvent
   | WaitingEvent
   | RunStartedEvent
   | WakeEvent
@@ -159,6 +167,7 @@ export function isThreadStart(event: ThreadEvent): event is ThreadStartEvent {
 const EVENT_TYPES = new Set<string>([
   "thread",
   "task",
+  "workspace_fallback",
   "waiting",
   "run_started",
   "wake",

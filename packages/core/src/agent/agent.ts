@@ -56,6 +56,17 @@ export interface TurnResult {
   usage: Usage;
 }
 
+/** The same call failing this many times in a row is a stuck loop, not progress. */
+const MAX_IDENTICAL_FAILURES = 3;
+
+function stableToolKey(input: unknown): string {
+  try {
+    return JSON.stringify(input ?? {});
+  } catch {
+    return String(input);
+  }
+}
+
 export class Agent {
   private readonly context: ContextManager;
   private readonly sandbox: SandboxBackend;
@@ -107,6 +118,7 @@ export class Agent {
 
     let steps = 0;
     let lastText = "";
+    let failedCall: { key: string; count: number; name: string; content: string } | undefined;
 
     const finish = (reason: TurnEndReason): TurnResult => {
       session.append({ type: "turn_end", reason });
@@ -274,6 +286,25 @@ export class Agent {
           ...(typeof result.metadata?.durationMs === "number" ? { durationMs: result.metadata.durationMs } : {}),
         });
         emit({ type: "tool_end", callId: call.id, name: call.name, ok: !result.isError, output: result.content });
+
+        if (!result.isError) {
+          failedCall = undefined;
+        } else {
+          const key = call.name + ":" + stableToolKey(call.input);
+          failedCall =
+            failedCall?.key === key
+              ? { key, count: failedCall.count + 1, name: call.name, content: result.content }
+              : { key, count: 1, name: call.name, content: result.content };
+        }
+      }
+
+      if (failedCall && failedCall.count >= MAX_IDENTICAL_FAILURES) {
+        session.append({
+          type: "error",
+          message: `tool failures: ${failedCall.name} failed ${failedCall.count} times in a row with the same input; last error: ${failedCall.content}`,
+          code: "tool_failures",
+        });
+        return finish("error");
       }
     }
 

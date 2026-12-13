@@ -165,6 +165,49 @@ describe("agent loop", () => {
     expect(toolResult && "content" in toolResult ? toolResult.content : "").toContain("unknown tool");
   });
 
+  it("stops the turn when the same tool call keeps failing", async () => {
+    const failing = () => ({
+      message: {
+        role: "assistant" as const,
+        content: [{ type: "tool_call" as const, id: "same", name: "read", input: { path: "missing.txt" } }],
+      },
+    });
+    const provider = new MockProvider({ turns: [failing(), failing(), failing(), failing(), failing()] });
+    const result = await setup.build(provider, { maxSteps: 10 }).runTurn("read a file that is not there");
+
+    expect(result.reason).toBe("error");
+    expect(result.steps).toBe(3);
+    const failure = setup.session.events.find((event) => event.type === "error");
+    expect(failure).toMatchObject({ type: "error", code: "tool_failures" });
+    expect(failure && "message" in failure ? failure.message : "").toContain("read failed 3 times");
+  });
+
+  it("keeps going while a working call breaks the failure streak", async () => {
+    const bad = (id: string) => ({
+      message: {
+        role: "assistant" as const,
+        content: [{ type: "tool_call" as const, id, name: "read", input: { path: "missing.txt" } }],
+      },
+    });
+    const good = {
+      message: {
+        role: "assistant" as const,
+        content: [{ type: "tool_call" as const, id: "ok", name: "read", input: { path: "a.txt" } }],
+      },
+    };
+    const done = { message: {
+      role: "assistant" as const,
+      content: [{ type: "text" as const, text: "alpha" }],
+    } };
+    const provider = new MockProvider({
+      turns: [bad("b1"), bad("b2"), good, bad("b3"), bad("b4"), done],
+    });
+    const result = await setup.build(provider, { maxSteps: 10 }).runTurn("recover from a missing file");
+
+    expect(result.reason).toBe("completed");
+    expect(result.text).toBe("alpha");
+  });
+
   it("stops at maxSteps and records the reason", async () => {
     const provider = new MockProvider({
       turns: [

@@ -191,6 +191,7 @@ flowchart LR
 | 工具参数不合法 | Registry 返回 `isError=true`，不执行 | 模型可修正参数 |
 | 权限拒绝 | 写 `tool_result(ok=false, "permission denied")` | 模型可换方案或询问用户 |
 | 工具执行抛异常 | 归一为 `isError=true`，不中断 turn | 模型可见错误 |
+| 同一调用（工具名 + 参数）连续失败 3 次 | 写 `error(code=tool_failures)` + `turn_end(error)`，turn 结束 | 不重试：同一个调用同样参数再试也只是烧 token |
 | 达到 maxSteps | 写 `turn_end(max_steps)`，返回已有文本 | 用户可继续发消息 |
 
 设计原则：**模型造成的错误变成工具结果，系统造成的错误变成 error 事件**。前者模型能自我修复；后者需要人看日志。

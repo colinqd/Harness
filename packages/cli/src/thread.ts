@@ -79,7 +79,12 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
         ...(flags.workspace ? { workspace: flags.workspace } : {}),
         runner: providerRunner(setup.provider, setup.config),
       });
-      if (!flags.workspace && thread.workspaceKind === "directory") {
+      const fallback = runtime.getThread(thread.id).events.find((event) => event.type === "workspace_fallback");
+      if (fallback) {
+        process.stderr.write(
+          `[harness] 工作区退化：git worktree 失败，改用空目录 ${fallback.path}\n  ${fallback.reason}\n`,
+        );
+      } else if (!flags.workspace && thread.workspaceKind === "directory") {
         process.stderr.write(
           `[harness] 当前目录不是 git 仓库，线程工作区为空：${thread.workspace}（用 --workspace <dir> 指定目录）\n`,
         );

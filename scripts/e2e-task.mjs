@@ -10,27 +10,12 @@
  * merged tree is clean and green.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  Agent,
-  ChangeGate,
-  LocalGateRemote,
-  MockProvider,
-  OpenAIProvider,
-  PermissionEngine,
-  SessionStore,
-  ThreadRuntime,
-  costOf,
-  createDefaultRegistry,
-  createSafetyPolicy,
-  formatCost,
-  loadConfig,
-  loadPricing,
-  resolveModel,
-} from "@harness/core";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const real = process.argv.includes("--real");
 const dir = mkdtempSync(join(tmpdir(), "harness-e2e-task-"));
 const steps = [];
@@ -62,6 +47,28 @@ function runTests(cwd) {
 }
 
 try {
+  // 0. this script imports @harness/core from dist, so dist must match src -----
+  // A stale dist is not a harness bug but it looks exactly like one (an old
+  // runtime that never creates a worktree), so build first and say so.
+  ensureBuild();
+  const {
+    Agent,
+    ChangeGate,
+    LocalGateRemote,
+    MockProvider,
+    OpenAIProvider,
+    PermissionEngine,
+    SessionStore,
+    ThreadRuntime,
+    costOf,
+    createDefaultRegistry,
+    createSafetyPolicy,
+    formatCost,
+    loadConfig,
+    loadPricing,
+    resolveModel,
+  } = await import("@harness/core");
+
   // 1. a minimal repo whose test fails on purpose -----------------------------
   mkdirSync(join(dir, "src"), { recursive: true });
   mkdirSync(join(dir, "tests"), { recursive: true });
@@ -177,14 +184,22 @@ try {
   say(
     `[2/6] thread ${thread.id} finished: status=${status.status} workspace=${status.workspace} (${thread.workspaceKind})`,
   );
+  const fallback = runtime.getThread(thread.id).events.find((event) => event.type === "workspace_fallback");
+  if (thread.workspaceKind !== "worktree") {
+    fail(
+      fallback
+        ? `the thread workspace fell back to an empty directory: ${fallback.reason}`
+        : `the thread workspace is a ${thread.workspaceKind}, not a git worktree (no fallback reason recorded)`,
+    );
+  }
 
   const session = agentSession ?? sessions.create({ workspace: dir, provider: provider.id, model: provider.model });
-  const toolNames = session.events
-    .filter((event) => event.type === "tool_result")
-    .map((event) => `${event.name}${event.ok ? "" : "(failed)"}`);
+  const toolResults = session.events.filter((event) => event.type === "tool_result");
+  const toolNames = toolResults.map((event) => `${event.name}${event.ok ? "" : "(failed)"}`);
+  const succeeded = new Set(toolResults.filter((event) => event.ok).map((event) => event.name));
   for (const required of ["read", "edit", "bash"]) {
-    if (!toolNames.some((name) => name.startsWith(required))) {
-      fail(`the agent never called ${required}; tool calls were [${toolNames.join(", ")}]`);
+    if (!succeeded.has(required)) {
+      fail(`the agent never completed a ${required} call; tool calls were [${toolNames.join(", ")}]`);
     }
   }
   say(`[3/6] agent used: ${toolNames.join(" → ")}`);
@@ -248,6 +263,33 @@ try {
 } finally {
   if (!process.env.HARNESS_E2E_KEEP) rmSync(dir, { recursive: true, force: true });
   else process.stdout.write(`kept workspace: ${dir}\n`);
+}
+
+/** Build the workspace packages so `@harness/core` resolves to current code, not a stale dist. */
+function ensureBuild() {
+  const tsc = join(repoRoot, "node_modules", "typescript", "bin", "tsc");
+  if (!existsSync(tsc)) fail("typescript is not installed; run `pnpm install` first");
+  const stale = distIsStale();
+  const result = spawnSync(process.execPath, [tsc, "-b"], { cwd: repoRoot, encoding: "utf8", timeout: 300_000 });
+  if (result.status !== 0) {
+    fail(`tsc -b failed (exit ${result.status}):\n${tail(`${result.stdout ?? ""}${result.stderr ?? ""}`)}`);
+  }
+  say(`[0/6] packages built (${stale ? "dist was stale, rebuilt from src" : "dist was already current"})`);
+}
+
+function distIsStale() {
+  for (const pkg of readdirSync(join(repoRoot, "packages"))) {
+    const srcRoot = join(repoRoot, "packages", pkg, "src");
+    const distRoot = join(repoRoot, "packages", pkg, "dist");
+    for (const entry of readdirSync(srcRoot, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
+      const source = join(entry.parentPath ?? entry.path, entry.name);
+      const output = join(distRoot, relative(srcRoot, source).replace(/.ts$/, ".js"));
+      if (!existsSync(output)) return true;
+      if (statSync(output).mtimeMs < statSync(source).mtimeMs) return true;
+    }
+  }
+  return false;
 }
 
 /** The mock model's plan: inspect the test, inspect the source, fix it, run the suite. */

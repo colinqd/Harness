@@ -74,6 +74,8 @@ interface ActiveRun {
 interface IsolatedWorkspace {
   path: string;
   kind: ThreadWorkspaceKind;
+  /** Set when a worktree was wanted but the fallback directory was used instead. */
+  reason?: string;
 }
 
 type ChildOutcome = { ok: true; report: Report } | { ok: false; error: string; report: Report };
@@ -145,6 +147,9 @@ export class ThreadRuntime {
       workspaceKind: workspace.kind,
       model: input.model ?? parent?.model ?? "mock-1",
     });
+    if (workspace.reason) {
+      thread.append({ type: "workspace_fallback", path: workspace.path, reason: workspace.reason });
+    }
     if (task) thread.append({ type: "task", task });
 
     if (parent) {
@@ -487,6 +492,7 @@ export class ThreadRuntime {
     // repository. A parent thread that already runs in a worktree keeps that
     // worktree's tree, which is the same repository.
     const base = this.repoRoot ?? (parent ? detectRepoRoot(parent.workspace) : undefined);
+    let reason: string | undefined;
     if (base) {
       const branch = `harness/${id}`;
       try {
@@ -497,13 +503,14 @@ export class ThreadRuntime {
           windowsHide: true,
         });
         if (result.status === 0 && existsSync(path)) return { path, kind: "worktree" };
-      } catch {
-        // fall through to the independent directory
+        reason = `git worktree add failed (exit ${result.status ?? "?"}): ${(result.stderr ?? "").trim() || "no stderr"}`;
+      } catch (error) {
+        reason = `git worktree add threw: ${error instanceof Error ? error.message : String(error)}`;
       }
     }
 
     mkdirSync(path, { recursive: true });
-    return { path, kind: "directory" };
+    return { path, kind: "directory", ...(reason ? { reason } : {}) };
   }
 
   private assertNotArchived(thread: Thread): void {

@@ -157,7 +157,8 @@ interface Ask {
 
 - 默认每条线程目录 `<workspace>/.harness/threads/<id>/`，其中 `events.jsonl` 是日志，`workspace/` 是独立工作区。
 - **默认给一个 worktree**：当前目录在 git 仓库内时，用 `git worktree add -b harness/<id> <path> HEAD` 从当前 HEAD 拉一个分支，线程因此能看到仓库内容。为什么这是默认：真模型跑「读 README 总结一句」时，空目录只能得到「这里没有仓库」，等于白跑。
-- 不在仓库内（或 git 不可用、分支冲突）时退化为空目录，线程头写 `workspaceKind:"directory"`，CLI 打印「当前目录不是 git 仓库，线程工作区为空：<path>（用 --workspace <dir> 指定目录）」。不允许静默共享父目录，也不允许假装有仓库。
+- 不在仓库内时退化为空目录，线程头写 `workspaceKind:"directory"`，CLI 打印「当前目录不是 git 仓库，线程工作区为空：<path>（用 --workspace <dir> 指定目录）」。不允许静默共享父目录，也不允许假装有仓库。
+- 在仓库内但 `git worktree add` 失败时**也必须**说清原因：线程日志写 `workspace_fallback {path, reason}`（reason 是 git 的 stderr 原文，例如分支已存在），CLI 打印「工作区退化：git worktree 失败，改用空目录 …」加原因。E2E（`scripts/e2e-task.mjs`）在仓库内断言 `workspaceKind === "worktree"`，退化即失败并打印 reason——退化可以是用户可接受的降级，但绝不允许静默发生。
 - `--workspace <dir>` 显式指定目录（`workspaceKind:"directory"`，该目录不会被 `thread rm` 删除）。
 - `harness thread rm <id>`：删记录 + `git worktree remove --force` + 删 `harness/<id>` 分支；git 拒绝时只删记录，并把残留路径打印成 `leftover <path>`。跑着的线程必须先 cancel。
 - 父日志只保留 `child_spawned` 与 `child_completed/child_failed` 摘要，不复制子过程事件。
