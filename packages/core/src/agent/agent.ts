@@ -130,6 +130,22 @@ export class Agent {
           messages: fit.messages,
           tools: tools.specs(),
           ...(signal ? { signal } : {}),
+          onRetry: (info) => {
+            session.append({
+              type: "provider_retry",
+              attempt: info.attempt,
+              reason: info.reason,
+              waitMs: info.waitMs,
+              ...(info.status !== undefined ? { status: info.status } : {}),
+            });
+            emit({
+              type: "provider_retry",
+              attempt: info.attempt,
+              reason: info.reason,
+              waitMs: info.waitMs,
+              ...(info.status !== undefined ? { status: info.status } : {}),
+            });
+          },
         });
       } catch (error) {
         if (signal?.aborted || isAbortError(error)) return finish("aborted");

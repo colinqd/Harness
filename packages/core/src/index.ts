@@ -39,6 +39,18 @@ export {
 } from "./tools/index.js";
 export { MockProvider, type MockProviderOptions, type MockTurn } from "./providers/mock.js";
 export { OpenAIProvider, toOpenAIMessage, type OpenAIProviderOptions } from "./providers/openai.js";
+export {
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_RETRY_POLICY,
+  DEFAULT_TIMEOUT_MS,
+  backoffDelayMs,
+  describeRetry,
+  explainHttpFailure,
+  isRetryableStatus,
+  parseRetryAfter,
+  retryWaitMs,
+  type RetryPolicy,
+} from "./providers/retry.js";
 export { Session, SessionStore, newSessionId, type SessionCreateOptions, type SessionInfo } from "./session/store.js";
 export {
   SESSION_FORMAT_VERSION,

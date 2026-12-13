@@ -33,6 +33,7 @@ export function createProvider(config: HarnessConfig): ProviderBundle {
         baseUrl: config.baseUrl,
         apiKey: config.apiKey,
         model: config.model,
+        timeoutMs: config.timeoutMs,
       }),
     };
   }

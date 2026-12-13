@@ -197,6 +197,7 @@ pnpm cli thread logs <id>
 | `HARNESS_APPROVAL` | 未设置 | **已弃用**的旧别名：`allow→permissive`、`deny→strict`、`ask→standard` |
 | `HARNESS_MAX_STEPS` | 24 | 每个 turn 的 provider 调用上限 |
 | `HARNESS_TOKEN_BUDGET` | 64000 | 上下文估算预算 |
+| `HARNESS_TIMEOUT_MS` | 120000 | 单次 provider 请求超时；429/5xx/网络错误自动重试最多 3 次 |
 | `HARNESS_TOOL_OUTPUT_LIMIT` | 12000 | 工具结果字符上限，超出落盘 |
 | `HARNESS_SESSION_DIR` | `<workspace>/.harness/sessions` | 事件日志目录 |
 
@@ -223,7 +224,7 @@ harness/
       types.ts          消息、工具、provider 接口
     cli/src/            args / REPL / headless / 渲染
   scripts/              sandbox-poc
-  tests/                155 个离线行为测试
+  tests/                165 个离线行为测试
   docs/
     architecture/       设计文档（先读这里）
     dev/                开发指南

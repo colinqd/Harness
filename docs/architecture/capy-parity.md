@@ -11,7 +11,7 @@ harness 已经具备 Capy 六层里的**协议与本地执行**：事件日志�
 | Capy 能力 | harness 状态 | 代码 / 文档 | 差距 |
 | --- | --- | --- | --- |
 | 会话事件日志与恢复 | ✅ 已实现 | `packages/core/src/session/`、`docs/architecture/session-and-trajectory.md` | 无 |
-| Agent 主循环（步数预算、中断、压缩） | ✅ 已实现 | `packages/core/src/agent/agent.ts`、`context/` | 无流式与重试 |
+| Agent 主循环（步数预算、中断、压缩） | ✅ 已实现 | `packages/core/src/agent/agent.ts`、`context/` | 无流式（重试与超时已实现，见 providers.md §4） |
 | 工具与权限（allow/ask/deny、审计） | ✅ 已实现 | `packages/core/src/tools/`、`permissions/` | 不是 OS 级沙箱 |
 | 线程（独立工作区、三种唤醒、重启恢复） | ✅ 已实现 | `packages/core/src/thread/`、`docs/architecture/multi-agent-threads.md` | 队列 runner 是内存回调，重启不续跑 |
 | 子代理（冷启动、深度、并发、失败 Report） | ✅ 已实现 | `packages/core/src/subagents/`、`docs/architecture/orchestration.md` §3.1 | 共享工作区无写锁 |
@@ -19,11 +19,11 @@ harness 已经具备 Capy 六层里的**协议与本地执行**：事件日志�
 | artifacts 上报与读取 | ✅ 已实现 | `packages/core/src/artifacts/` | 只有库 API，没有 CLI/UI |
 | 指令分层（会话/AGENTS.md/规则/全局/技能索引） | ✅ 已实现（库 + Agent 循环 + CLI） | `packages/core/src/instructions/`、`docs/architecture/instructions.md` | 无热加载；`targetPath` 由调用方给 |
 | 变更门禁（sha/检查/批准/fast-forward） | ✅ 本地已实现 | `packages/core/src/gate/`、`docs/architecture/change-gate.md` | GitHub 适配器未实现（需 gh 或 token） |
-| 自动化（间隔/每日、去重、补偿） | ✅ 库 + CLI | `packages/core/src/automations/`、`docs/architecture/automations.md` | 没有常驻调度进程，`tick` 必须有人调 |
+| 自动化（间隔/每日、去重、补偿） | ✅ 库 + CLI + daemon | `packages/core/src/automations/`、`docs/architecture/automations.md` | 单机常驻，没有跨机器调度 |
 | 记忆（跨会话长期记忆） | 🚧 部分 | 指令分层里的全局 `~/.harness/AGENTS.md` 是唯一跨会话载体 | 没有条目化记忆、写入/去重/检索 |
 | 技能（SKILL.md 索引 + 按需读取） | 🚧 部分 | `instructions/loader.ts` 的 `listSkills` / `loadSkill` | 没有技能发现（插件/市场）、没有自动触发 |
 | GitHub PR / review / checks 集成 | ❌ 未做 | `gate/github.ts` 是抛 `gate_adapter_unavailable` 的空壳 | 需要 gh CLI 或 token（`contents:write`、`pull_requests:write`），以及 PR/check runs/review 的映射 |
-| 常驻调度（automation daemon） | ❌ 未做 | 无 | `Scheduler.tick` 需要外部驱动 |
+| 常驻调度（automation daemon） | ✅ 已实现 | `packages/core/src/automations/daemon.ts`、`docs/architecture/automations.md` §6 | 由系统 supervisor 拉起前需自己保活 |
 | UI（threads/pulls/drive 浏览与预览） | ❌ 未做 | 只有 CLI 与 JSONL | 无前端、无预览服务 |
 | 云端机器 / 远程执行 | ❌ 未做 | 无 | 没有传输协议与信任模型 |
 | Slack / Linear 集成 | ❌ 未做 | 无 | 没有 webhook、消息回写与身份映射 |

@@ -1,5 +1,15 @@
 import { ProviderError } from "../errors.js";
 import { isModelForbiddenError, modelForbiddenMessage } from "./model-resolver.js";
+import {
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_RETRY_POLICY,
+  DEFAULT_TIMEOUT_MS,
+  backoffDelayMs,
+  explainHttpFailure,
+  isRetryableStatus,
+  parseRetryAfter,
+  type RetryPolicy,
+} from "./retry.js";
 import type {
   AssistantMessage,
   CompletionRequest,
@@ -16,7 +26,11 @@ export interface OpenAIProviderOptions {
   apiKey: string;
   model: string;
   timeoutMs?: number;
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
+  retryMaxDelayMs?: number;
   fetchImpl?: typeof fetch;
+  sleepImpl?: (ms: number) => Promise<void>;
 }
 
 interface OpenAIToolCall {
@@ -36,6 +50,12 @@ interface OpenAIResponse {
   error?: { message?: string };
 }
 
+type AttemptOutcome =
+  | { ok: true; result: CompletionResult }
+  | { ok: false; error: ProviderError; retryable: boolean; retryAfterMs?: number; reason: string; status?: number };
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 /** Adapter for OpenAI's /chat/completions protocol, including compatible gateways. */
 export class OpenAIProvider implements Provider {
   readonly id = "openai";
@@ -43,20 +63,61 @@ export class OpenAIProvider implements Provider {
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly timeoutMs: number;
+  private readonly retry: RetryPolicy;
   private readonly fetchImpl: typeof fetch;
+  private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(options: OpenAIProviderOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/, "");
     this.apiKey = options.apiKey;
     this.model = options.model;
-    this.timeoutMs = options.timeoutMs ?? 120_000;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.retry = {
+      maxRetries: options.maxRetries ?? DEFAULT_MAX_RETRIES,
+      baseDelayMs: options.retryBaseDelayMs ?? DEFAULT_RETRY_POLICY.baseDelayMs,
+      maxDelayMs: options.retryMaxDelayMs ?? DEFAULT_RETRY_POLICY.maxDelayMs,
+    };
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.sleep = options.sleepImpl ?? sleep;
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResult> {
+    const maxAttempts = Math.max(1, this.retry.maxRetries + 1);
+    let retries = 0;
+    for (let attempt = 1; ; attempt += 1) {
+      const outcome = await this.attempt(request);
+      if (outcome.ok) return outcome.result;
+
+      if (!outcome.retryable) throw outcome.error;
+      if (attempt >= maxAttempts) throw withAttempts(outcome.error, maxAttempts, retries);
+      if (request.signal?.aborted) throw new ProviderError("provider request aborted", "provider_aborted");
+
+      retries += 1;
+      const waitMs = outcome.retryAfterMs ?? backoffDelayMs(retries, this.retry);
+      request.onRetry?.({
+        attempt: retries,
+        reason: outcome.reason,
+        waitMs,
+        ...(outcome.status !== undefined ? { status: outcome.status } : {}),
+      });
+      await this.sleep(waitMs);
+    }
+  }
+
+  private async attempt(request: CompletionRequest): Promise<AttemptOutcome> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.timeoutMs);
     const signal = request.signal ? AbortSignal.any([request.signal, controller.signal]) : controller.signal;
+
+    const timeoutError = (): ProviderError =>
+      new ProviderError(
+        `provider timeout after ${this.timeoutMs}ms — raise HARNESS_TIMEOUT_MS for slower models or check the network`,
+        "provider_timeout",
+      );
 
     try {
       const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
@@ -86,21 +147,60 @@ export class OpenAIProvider implements Provider {
       const bodyText = await response.text();
       if (!response.ok) {
         if (isModelForbiddenError(response.status, bodyText)) {
-          throw new ProviderError(modelForbiddenMessage(this.model, bodyText), "provider_model_forbidden");
+          return {
+            ok: false,
+            error: new ProviderError(modelForbiddenMessage(this.model, bodyText), "provider_model_forbidden"),
+            retryable: false,
+            reason: `HTTP ${response.status}`,
+            status: response.status,
+          };
         }
-        throw new ProviderError(`provider HTTP ${response.status}: ${bodyText.slice(0, 800)}`, "provider_http");
+        const retryable = isRetryableStatus(response.status);
+        const error = new ProviderError(
+          retryable
+            ? `provider HTTP ${response.status}: ${bodyText.slice(0, 800)}`
+            : explainHttpFailure(response.status, bodyText, this.model),
+          "provider_http",
+        );
+        return {
+          ok: false,
+          error,
+          retryable,
+          reason: `HTTP ${response.status}`,
+          status: response.status,
+          ...(retryable ? retryAfterFrom(response) : {}),
+        };
       }
 
       let body: OpenAIResponse;
       try {
         body = JSON.parse(bodyText) as OpenAIResponse;
       } catch {
-        throw new ProviderError(`provider returned non-JSON: ${bodyText.slice(0, 300)}`, "provider_decode");
+        return {
+          ok: false,
+          error: new ProviderError(`provider returned non-JSON: ${bodyText.slice(0, 300)}`, "provider_decode"),
+          retryable: true,
+          reason: "non-JSON body",
+        };
       }
-      if (body.error?.message) throw new ProviderError(body.error.message, "provider_error");
+      if (body.error?.message) {
+        return {
+          ok: false,
+          error: new ProviderError(body.error.message, "provider_error"),
+          retryable: false,
+          reason: "error payload",
+        };
+      }
 
       const choice = body.choices?.[0];
-      if (!choice) throw new ProviderError("provider response has no choices", "provider_decode");
+      if (!choice) {
+        return {
+          ok: false,
+          error: new ProviderError("provider response has no choices", "provider_decode"),
+          retryable: true,
+          reason: "no choices",
+        };
+      }
 
       const content: ContentBlock[] = [];
       const messageContent = choice.message?.content;
@@ -132,22 +232,49 @@ export class OpenAIProvider implements Provider {
 
       const message: AssistantMessage = { role: "assistant", content };
       return {
-        message,
-        ...(usage ? { usage } : {}),
-        stopReason: toStopReason(choice.finish_reason, content),
-        provider: this.id,
-        model: this.model,
+        ok: true,
+        result: {
+          message,
+          ...(usage ? { usage } : {}),
+          stopReason: toStopReason(choice.finish_reason, content),
+          provider: this.id,
+          model: this.model,
+        },
       };
     } catch (error) {
-      if (error instanceof ProviderError) throw error;
-      if (error instanceof Error && error.name === "AbortError") {
-        throw new ProviderError("provider request aborted", "provider_aborted");
+      if (error instanceof ProviderError) {
+        return { ok: false, error, retryable: false, reason: error.code };
       }
-      throw new ProviderError(error instanceof Error ? error.message : String(error), "provider_network");
+      if (error instanceof Error && error.name === "AbortError") {
+        if (timedOut) return { ok: false, error: timeoutError(), retryable: true, reason: "timeout" };
+        return {
+          ok: false,
+          error: new ProviderError("provider request aborted", "provider_aborted"),
+          retryable: false,
+          reason: "aborted",
+        };
+      }
+      return {
+        ok: false,
+        error: new ProviderError(error instanceof Error ? error.message : String(error), "provider_network"),
+        retryable: true,
+        reason: "network error",
+      };
     } finally {
       clearTimeout(timer);
     }
   }
+}
+
+function retryAfterFrom(response: Response): { retryAfterMs?: number } {
+  const value = response.headers.get("retry-after");
+  const ms = parseRetryAfter(value);
+  return ms !== undefined ? { retryAfterMs: ms } : {};
+}
+
+function withAttempts(error: ProviderError, attempts: number, retries: number): ProviderError {
+  const suffix = `gave up after ${attempts} attempt${attempts === 1 ? "" : "s"} (${retries} retr${retries === 1 ? "y" : "ies"})`;
+  return new ProviderError(`${error.message} — ${suffix}`, error.code);
 }
 
 export function toOpenAIMessage(message: Message): Record<string, unknown> {

@@ -88,11 +88,22 @@ export interface ToolSpec {
 
 export type StopReason = "end" | "tool_calls" | "length" | "aborted";
 
+/** One transient provider failure the client is about to retry. */
+export interface ProviderRetryInfo {
+  /** 1-based retry counter (1 = the first retry after the initial attempt). */
+  attempt: number;
+  reason: string;
+  waitMs: number;
+  status?: number;
+}
+
 export interface CompletionRequest {
   system: string;
   messages: Message[];
   tools: ToolSpec[];
   signal?: AbortSignal;
+  /** Called right before each retry so callers can log it. */
+  onRetry?: (info: ProviderRetryInfo) => void;
 }
 
 export interface CompletionResult {
@@ -115,6 +126,7 @@ export type AgentEvent =
   | { type: "tool_start"; callId: string; name: string; input: unknown }
   | { type: "tool_end"; callId: string; name: string; ok: boolean; output: string }
   | { type: "permission"; callId: string; tool: string; allowed: boolean; reason: string }
+  | { type: "provider_retry"; attempt: number; reason: string; waitMs: number; status?: number }
   | { type: "turn_end"; reason: TurnEndReason };
 
 export type TurnEndReason = "completed" | "max_steps" | "length" | "aborted" | "error";

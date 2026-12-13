@@ -191,6 +191,14 @@ export interface PermissionEvent extends SessionEventBase {
   target?: string;
 }
 
+export interface ProviderRetryEvent extends SessionEventBase {
+  type: "provider_retry";
+  attempt: number;
+  reason: string;
+  waitMs: number;
+  status?: number;
+}
+
 export interface CompactionEvent extends SessionEventBase {
   type: "compaction";
   droppedMessages: number;
@@ -231,6 +239,7 @@ export type SessionEvent =
   | ToolResultEvent
   | PermissionAskedEvent
   | PermissionEvent
+  | ProviderRetryEvent
   | CompactionEvent
   | TurnEndEvent
   | ErrorEvent;
@@ -278,6 +287,7 @@ export function parseSessionLine(line: string): SessionEvent | undefined {
     case "tool_result":
     case "permission_asked":
     case "permission":
+    case "provider_retry":
     case "compaction":
     case "turn_end":
     case "error":

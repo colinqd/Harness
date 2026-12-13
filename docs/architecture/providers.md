@@ -16,6 +16,14 @@ interface CompletionRequest {
   messages: Message[];
   tools: ToolSpec[];       // name + description + JSON Schema
   signal?: AbortSignal;
+  onRetry?: (info: ProviderRetryInfo) => void;   // 每次重试前回调一次
+}
+
+interface ProviderRetryInfo {
+  attempt: number;   // 第几次重试（1 = 首次失败之后的那次）
+  reason: string;    // "HTTP 429" | "network error" | "timeout" | "non-JSON body"
+  waitMs: number;    // 实际等待时间（Retry-After 或退避值）
+  status?: number;   // HTTP 状态码，网络错误时缺省
 }
 
 interface CompletionResult {
@@ -38,7 +46,8 @@ interface CompletionResult {
 - 工具：`tools: [{ type: "function", function: { name, description, parameters } }]`，`tool_choice: "auto"`。
 - 响应：`choices[0].message.content` + `tool_calls[].function.arguments`（JSON 字符串）。
 - 用量：`usage.prompt_tokens` / `completion_tokens` / `prompt_tokens_details.cached_tokens`。
-- 超时：默认 120s，通过 `AbortSignal.any` 与外部 signal 合并。
+- 超时：默认 120s（`HARNESS_TIMEOUT_MS` / `loadConfig().timeoutMs` 可改），用独立的 `AbortController` 计时，通过 `AbortSignal.any` 与外部 signal 合并；超时抛 `provider_timeout`，消息里带实际毫秒数与 `HARNESS_TIMEOUT_MS` 提示。
+- 重试：429 / 5xx / 网络错误 / 非 JSON / 空 choices 各最多 3 次（`maxRetries`），指数退避 500ms → 1s → 2s（封顶 8s），有 `Retry-After`（秒数或 HTTP 日期）时以它为准；400 / 401 / 403 / 404 一次都不重试，消息直接写清该改什么（密钥、base URL、模型名）。
 
 适配器不依赖 OpenAI SDK，只用 `fetch`。代价是要自己处理错误体和格式差异；收益是零运行时依赖、可指向任何兼容网关（vLLM、LiteLLM、OpenRouter 等）。
 
@@ -63,7 +72,46 @@ Mock 不是“假的 OpenAI”，它是**确定性的测试替身**；不要用�
 
 M0 只实现 OpenAI。接口刻意保持 provider 中立：`Message` 不出现 `tool_call_id` 之外的厂商字段；转换逻辑集中在适配器，Agent 不知道厂商。
 
-## 4. 流式（M1 设计，M0 未实现）
+## 4. 超时与重试
+
+真实网关的失败大多是瞬时的：429 限流、502/503 上游抖动、连接被重置。一次失败就让整个 turn 报错，代价是用户重跑一遍还要重新付上文已经花掉的 token；因此适配器内部重试，而不是把错误抛给上层。
+
+### 4.1 规则
+
+| 失败类型 | 重试 | 最终错误码 | 消息里写什么 |
+| --- | --- | --- | --- |
+| HTTP 429 | 是 | `provider_http` | 状态码 + 截断响应体 + 「gave up after N attempts」 |
+| HTTP 5xx | 是 | `provider_http` | 同上 |
+| 网络 / DNS / 连接重置 | 是 | `provider_network` | 原始 error.message |
+| 响应非 JSON、无 choices | 是 | `provider_decode` | 前 300 字符响应体 |
+| 超时（本请求计时器触发） | 是 | `provider_timeout` | 「provider timeout after 120000ms — raise HARNESS_TIMEOUT_MS…」 |
+| HTTP 400 | 否 | `provider_http` | 「the request itself is invalid…; not retried」 |
+| HTTP 401 | 否 | `provider_http` | 「check OPENAI_API_KEY and OPENAI_BASE_URL; not retried」 |
+| HTTP 403 | 否 | `provider_http` / `provider_model_forbidden` | 「check that model "x" is enabled for this key; not retried」 |
+| HTTP 404 | 否 | `provider_http` | 「check OPENAI_BASE_URL (expects a .../v1 base); not retried」 |
+| 用户中断（外部 signal） | 否 | `provider_aborted` | 「provider request aborted」 |
+
+退避：`attempt` 从 1 起按 500ms、1s、2s 翻倍，封顶 8s（`retryMaxDelayMs`）。响应头带 `Retry-After`（秒数或 HTTP 日期）时直接用它，忽略退避值——网关比客户端更清楚什么时候能收。
+
+为什么 400 不重试：同样的请求体重发一次只会得到同样的 400，白等 3.5 秒。为什么 403 区分子类：模型无权限是配置问题（`harness models` 能查可用模型），密钥无效是凭据问题，两者的修复动作不同，消息必须分开。
+
+### 4.2 可观测性
+
+每次重试先写一条会话事件、再向 UI 发一个同名运行时事件：
+
+```json
+{"type":"provider_retry","attempt":1,"reason":"HTTP 429","waitMs":1000,"status":429}
+```
+
+CLI 渲染成 `[provider] retry 1 after HTTP 429, waiting 1000ms`。为什么落盘：事后要判断「这次慢是因为重试」而不是模型变慢；同一个 reason 连续出现 3 次就是网关故障的信号。
+
+### 4.3 代价
+
+- 最坏情况一次调用变成 4 次请求、约 3.5 秒额外等待；对限流严重的网关反而可能加剧压力（没有 jitter，也没有 circuit breaker）。
+- 重试对非幂等 HTTP 方法是危险的；`/chat/completions` 重复提交只会多产生一次补全费用，不改服务器状态，因此这里可接受。
+- 超时也参与重试：一个真的卡死的模型会耗时 `4 × 120s`。要更快失败就调低 `HARNESS_TIMEOUT_MS` 或 `maxRetries`。
+
+## 5. 流式（M1 设计，M0 未实现）
 
 M0 的 `complete` 一次性返回，原因：
 
@@ -91,7 +139,7 @@ type ProviderDelta =
 - 中断时保留已收到的文本，写一条“partial”标记（新增事件字段），避免日志里出现无法解释的半条消息。
 - 工具调用参数在 `done` 后统一解析；解析失败走现有的 invalid input 路径。
 
-## 5. 路由与降级
+## 6. 路由与降级
 
 M0 的选择逻辑（`loadConfig` + `createProvider`）：
 
@@ -108,9 +156,9 @@ flowchart TD
 
 - 没有密钥时自动回退 mock，是为了让 `pnpm cli --headless "say hi"` 在全新机器上也能跑通；警告写到 stderr，不污染 stdout。
 - 显式 `--provider openai` 但无密钥也会回退，这是 M0 的便利优先；M1 应改为报错，避免用户以为在用真实模型。
-- 没有重试、没有多 provider 负载均衡、没有成本上限。M2 计划：按错误类型重试（429/5xx，指数退避）、按预算降级到更便宜模型、circuit breaker。
+- 按错误类型重试已实现（见第 4 节）；仍没有多 provider 负载均衡、按预算降级、circuit breaker。
 
-## 6. 成本统计
+## 7. 成本统计
 
 - 每次 `assistant_message` 事件记录 `usage`；`Session.usage()` 累加。
 - OpenAI 的 cached tokens 映射到 `cacheReadTokens`；`cacheWriteTokens` 目前只有部分厂商支持，保留字段。
@@ -118,31 +166,34 @@ flowchart TD
 - M2 计划：`pricing.json` 可配置，按 model 匹配；成本作为事件字段写入，便于按会话/项目聚合。
 - 估算 token（`estimateTokens`）只用于上下文预算，不用于计费；两者不要混。
 
-## 7. 错误语义
+## 8. 错误语义
 
 | 错误 | 适配器行为 | Agent 行为 |
 | --- | --- | --- |
-| HTTP 4xx/5xx | 抛 `ProviderError(code="provider_http")`，含截断的响应体 | 写 `error` 事件，turn 失败 |
-| 响应非 JSON | `provider_decode` | 同上 |
-| 无 choices | `provider_decode` | 同上 |
-| 网络/DNS | `provider_network` | 同上 |
-| 超时/中断 | `provider_aborted`（AbortError 映射） | 若用户中断 → aborted；否则 error |
+| HTTP 4xx/5xx | 先按第 4 节重试；耗尽后抛 `ProviderError(code="provider_http")`，含截断响应体与尝试次数 | 写 `error` 事件，turn 失败 |
+| 响应非 JSON | `provider_decode`（重试） | 同上 |
+| 无 choices | `provider_decode`（重试） | 同上 |
+| 网络/DNS | `provider_network`（重试） | 同上 |
+| 超时（计时器触发） | `provider_timeout`，消息带毫秒数与 `HARNESS_TIMEOUT_MS` 提示（重试） | 同上 |
+| 用户中断 | `provider_aborted`（不重试） | turn 记为 aborted |
 | 工具参数 JSON 非法 | 不抛错，返回 `{ __raw: "..." }` | Registry 的 zod 校验会报 invalid input |
 
 为什么非法工具参数不在适配器抛错：这是模型输出问题，应该让模型看到错误并重试；抛错会让整个 turn 失败，损失已完成的步骤。
 
-## 8. 测试
+## 9. 测试
 
 - **不访问网络**：`OpenAIProvider` 接受 `fetchImpl`，测试注入返回固定 JSON 的假 fetch。
 - 断言请求体：system 消息位置、assistant tool_calls 的 arguments 序列化、tool 结果的 `tool_call_id`。
 - 断言响应解析：文本、多个 tool_call、usage、stopReason。
-- 断言错误：HTTP 401 → `ProviderError`。
+- 断言错误：HTTP 401 → `ProviderError`，且消息里给出可执行的修复提示。
+- 重试相关测试（`tests/provider-resilience.test.ts`）注入假 `fetchImpl` 与假 `sleepImpl`，不真的等：429 后成功、5xx 连续失败后 `gave up after 4 attempts (3 retries)`、403/401 不重试、`Retry-After` 覆盖退避、超时映射成 `provider_timeout`、网络错误重试一次、Agent 把 `provider_retry` 同时写进会话与事件流。
 - Mock 测试 Agent 循环，不测真实模型；评测（M5）才需要录制真实轨迹。
 
-## 9. 已知限制
+## 10. 已知限制
 
 - 只支持 `/chat/completions`，不支持 Responses API / Anthropic / Gemini 原生格式。
 - 不支持图片、音频、结构化输出（JSON schema response_format）。
 - 不支持并发请求；一个 turn 内 provider 调用严格串行。
 - 不支持 tokenizer 精确计数，上下文预算可能偏差。
-- 没有重试和超时分级；120s 是全局值。
+- 超时是全局值（`HARNESS_TIMEOUT_MS`），没有按请求类型分级。
+- 退避没有 jitter；没有 circuit breaker，网关持续 5xx 时每次调用都会重试满 3 次。

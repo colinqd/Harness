@@ -30,6 +30,9 @@ export function renderEvent(event: AgentEvent, options: RenderOptions): void {
         out.write(`[permission] ${event.tool} ${event.allowed ? "allowed" : "denied"}: ${event.reason}\n`);
       }
       return;
+    case "provider_retry":
+      out.write(`[provider] retry ${event.attempt} after ${event.reason}, waiting ${event.waitMs}ms\n`);
+      return;
     case "turn_end":
       return;
   }
