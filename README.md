@@ -3,7 +3,7 @@
 本地优先的终端编码代理骨架：**一次请求 → 模型 → 工具 → 权限 → 可恢复的事件日志**。M0/M0.5 用 TypeScript + Node 24 + pnpm workspace 实现，目标是先把“可信的一轮”和“可控的执行后端”跑通，再逐步加流式、硬隔离、扩展与编排。
 
 - 当前状态：**M0（骨架）/ M0.5（执行后端）已落地**，并补齐 L2 子代理、L3 队长/船员、L5 指令分层、L4 变更门禁、L6 自动化这几层
-- 测试：149 个离线测试，不需要网络或 API key（demo 默认 mock）
+- 测试：150 个离线测试，不需要网络或 API key（demo 默认 mock）
 - 运行时依赖：仅 `zod`
 - 文档：[docs/README.md](docs/README.md)
 
@@ -19,6 +19,7 @@ npx --yes pnpm@10.18.3 install --frozen-lockfile
 # 2. 一条命令看全流程：建 crew 线程 → 派子代理 → 报告 → 门禁批准 → 快进合并
 npx --yes pnpm@10.18.3 demo
 # provider: mock (no OPENAI_API_KEY; local mock mode)
+# workspace: .../harness-demo-... (README.md, package.json)
 # [1/5] crew thread th-... created and finished
 # [2/5] crew spawned a subagent and received its Report
 # [3/5] subagent report: subagent: README describes one module
@@ -199,7 +200,7 @@ packages/
   core/    agent, context, permissions, providers, sandbox, session, tools, thread, subagents, crew, instructions, gate, artifacts, automations
   cli/     args, REPL, headless, rendering, crew, gate, automations, instructions
 scripts/   sandbox-poc, demo
-tests/     149 个离线行为测试
+tests/     150 个离线行为测试
 docs/      architecture / dev / decisions
 ```
 

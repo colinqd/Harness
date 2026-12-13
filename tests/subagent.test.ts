@@ -239,6 +239,20 @@ describe("subagents", () => {
     expect(childProvider.requests).toHaveLength(2);
   });
 
+  it("fails the subagent when the model returns no Report text", async () => {
+    const provider = new MockProvider({ turns: [{ message: { role: "assistant" as const, content: [] } }] });
+    const pool = makePool(provider);
+    const result = await pool.spawn(
+      { task: "answer nothing", done_criteria: ["return a conclusion"] },
+      { parentDepth: 0 },
+    );
+
+    expect(result.failed).toBe(true);
+    expect(result.report.conclusion).toContain("no text");
+    expect(result.report.conclusion).toContain("did not return a Report");
+    expect(result.report.needs_parent.join(" ")).toContain("no text");
+  });
+
   it("applies safety.mode to tools called inside the subagent", async () => {
     const offConfig = testConfig(workspace.dir, { safety: { mode: "off", source: "cli" } });
     const offProvider = new MockProvider({

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -47,6 +47,7 @@ async function main(): Promise<number> {
 
   git("init", "-q");
   writeFileSync(join(dir, "README.md"), "# demo\n\none module\n");
+  writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name: "demo", version: "0.1.0" }, null, 2)}\n`);
   git("add", ".");
   git("commit", "-q", "-m", "base");
   git("checkout", "-q", "-b", "feature");
@@ -78,13 +79,20 @@ async function main(): Promise<number> {
       ? "provider: mock (HARNESS_FORCE_MOCK=1)"
       : "provider: mock (no OPENAI_API_KEY; local mock mode)";
   }
+  const files = ["README.md", "package.json"];
+  for (const name of files) {
+    if (!existsSync(join(dir, name))) throw new Error(`demo repo is missing ${name}`);
+  }
   console.log(providerLine);
+  console.log(`workspace: ${dir} (${files.join(", ")})`);
   const runtime = new ThreadRuntime({ workspaceRoot: dir });
   const crew = new CrewRuntime({ runtime, config, provider });
 
   const result = await crew.spawn({
     task: {
-      goal: "read README.md and package.json, then summarize this repository in one sentence",
+      goal:
+        "First call spawn_subagent with task \"read README.md and package.json and summarize this repository\" " +
+        "and done_criteria [\"return a conclusion\"], then read both files yourself and summarize the repository in one sentence.",
       done_criteria: ["`harness demo` 输出包含 Report 结论"],
       scope_out: ["不修改业务代码"],
       context_files: ["README.md", "package.json"],
@@ -99,17 +107,27 @@ async function main(): Promise<number> {
     .map((info) => sessions.resume(info.id))
     .find((session) => session.events.some((event) => event.type === "tool_result" && event.name === "spawn_subagent"));
   const childResult = crewSession?.events.find((event) => event.type === "tool_result" && event.name === "spawn_subagent");
+  if (!childResult || childResult.type !== "tool_result") {
+    console.error("[2/5] the crew did not call spawn_subagent; no subagent Report exists");
+    return 1;
+  }
+  if (childResult.ok === false) {
+    console.error(`[2/5] the subagent failed: ${childResult.content}`);
+    return 1;
+  }
   console.log("[2/5] crew spawned a subagent and received its Report");
 
-  let childConclusion = "(no report)";
-  if (childResult?.type === "tool_result") {
-    try {
-      childConclusion = (JSON.parse(childResult.content) as { conclusion?: string }).conclusion ?? childResult.content;
-    } catch {
-      childConclusion = childResult.content;
-    }
+  let childReport: { conclusion?: string } | undefined;
+  try {
+    childReport = JSON.parse(childResult.content) as { conclusion?: string };
+  } catch {
+    childReport = undefined;
   }
-  console.log(`[3/5] subagent report: ${childConclusion}`);
+  if (!childReport?.conclusion || childReport.conclusion.trim() === "") {
+    console.error(`[3/5] the subagent Report has no conclusion: ${childResult.content}`);
+    return 1;
+  }
+  console.log(`[3/5] subagent report: ${childReport.conclusion}`);
   console.log(`      crew report: ${result.report.conclusion}`);
 
   const gateSession = new SessionStore(config.sessionDir).create({

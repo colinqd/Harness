@@ -186,13 +186,17 @@ export class SubagentPool {
       const result = await agent.runTurn(renderSubagentTask(args), {
         ...(options.signal ? { signal: options.signal } : {}),
       });
-      if (result.reason === "completed") {
+      if (result.reason === "completed" && result.text.trim() !== "") {
         report = {
-          conclusion: result.text.trim() === "" ? "(subagent produced no text)" : result.text.trim(),
+          conclusion: result.text.trim(),
           artifacts,
           needs_parent: [],
           cost: usageCost(result.usage),
         };
+      } else if (result.reason === "completed") {
+        failed = true;
+        error = "subagent produced no text; it did not return a Report";
+        report = failureReport(error, args.max_steps, result.usage, artifacts);
       } else {
         failed = true;
         error = result.reason;
