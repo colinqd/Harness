@@ -2,24 +2,73 @@
 
 本地优先的终端编码代理骨架：**一次请求 → 模型 → 工具 → 权限 → 可恢复的事件日志**。M0/M0.5 用 TypeScript + Node 24 + pnpm workspace 实现，目标是先把“可信的一轮”和“可控的执行后端”跑通，再逐步加流式、硬隔离、扩展与编排。
 
-- 当前里程碑：**M0（骨架）/ M0.5（执行后端）**
-- 测试：47 个离线测试，不需要网络或 API key
+- 当前状态：**M0（骨架）/ M0.5（执行后端）已落地**，并补齐 L2 子代理、L3 队长/船员、L5 指令分层、L4 变更门禁、L6 自动化这几层
+- 测试：141 个离线测试，不需要网络或 API key（demo 默认 mock）
 - 运行时依赖：仅 `zod`
 - 文档：[docs/README.md](docs/README.md)
 
-## 一分钟跑起来
+## 五分钟跑起来
+
+这台机器没有全局 pnpm，所以命令都写成 `npx --yes pnpm@10.18.3`；有全局 pnpm 时可以换成 `pnpm`。下面 1–4 步与门禁命令都在本机真跑过（Node 24、Windows），注释里是关键输出行；真实模型分支需要 key，本机没有，未实测。
 
 ```bash
-pnpm install
-pnpm build
-pnpm test
-pnpm cli --headless "say hi"     # 没有密钥时自动使用 mock，输出 hi
+# 1. 装依赖（Node >= 22.12）
+npx --yes pnpm@10.18.3 install --frozen-lockfile
+# Scope: all 3 workspace projects / Already up to date / Done in 2.8s using pnpm v10.18.3
+
+# 2. 一条命令看全流程：建 crew 线程 → 派子代理 → 报告 → 门禁批准 → 快进合并
+npx --yes pnpm@10.18.3 demo
+# provider: mock (no OPENAI_API_KEY; local mock mode)
+# [1/5] crew thread th-... created and finished
+# [2/5] crew spawned a subagent and received its Report
+# [3/5] subagent report: subagent: README describes one module
+# [4/5] gate approved <sha> by demo (expires ...)
+# [5/5] fast-forward merged main -> <sha>
+
+# 3. 一句话任务（单次运行）
+npx --yes pnpm@10.18.3 cli --headless "say hi" --provider mock
+# hi
+
+# 4. 建一条线程，然后看它的事件日志
+npx --yes pnpm@10.18.3 cli thread new "say hi"
+# thread   th-...
+# status   idle
+# workspace .../.harness/threads/<id>/workspace
+# log      .../.harness/threads/<id>/events.jsonl
+# report   hi
+npx --yes pnpm@10.18.3 cli thread logs <thread-id>
+# {"type":"thread","v":1,...}
+# {"type":"task",...}
+# {"type":"run_started",...}
+# {"type":"report","report":{"conclusion":"hi",...}}
+```
+
+跑一次门禁（在仓库内建一个临时 git 仓库，避免碰真实分支；`git config` 两行只是给临时仓库一个提交身份，有全局身份可跳过）：
+
+```bash
+mkdir -p .harness/gate-demo && cd .harness/gate-demo
+git init -q -b main
+git config user.name harness-demo && git config user.email demo@example.com
+echo base > a.txt && git add . && git commit -qm base
+git checkout -qb feature && echo feature > f.txt && git add . && git commit -qm feature
+cd ../..
+
+npx --yes pnpm@10.18.3 cli gate approve $(git -C .harness/gate-demo rev-parse HEAD) --branch feature --cwd .harness/gate-demo
+# approved feature at <sha> by reviewer; expires ...
+
+npx --yes pnpm@10.18.3 cli gate merge feature --base main --cwd .harness/gate-demo --check "ok=node --version"
+# recovered 1 approval token(s) from the gate log
+# branch   feature -> main
+# head     <sha>
+# checks:
+#   ok  ok
+# merged feature -> main at <sha> (fast-forward)
 ```
 
 交互式 REPL：
 
 ```bash
-pnpm dev
+npx --yes pnpm@10.18.3 dev
 ```
 
 ```
@@ -28,20 +77,23 @@ session  20261212-120155-52b364
 provider mock (mock-1)
 workspace D:\Prog\harness\harness
 log      .../.harness/sessions/20261212-120155-52b364.jsonl
-› read package.json
-› /exit
+> read package.json
+> /exit
 ```
 
-接入真实模型：
+接入真实模型（demo 会自动检测）：
 
 ```bash
 export OPENAI_API_KEY=sk-...
 export OPENAI_BASE_URL=https://api.openai.com/v1   # 可选，兼容任意 OpenAI 网关
 export MODEL=gpt-4o-mini                            # 可选
-pnpm cli --headless "列出 src 下的 TypeScript 文件"
+npx --yes pnpm@10.18.3 demo                        # provider: openai (gpt-4o-mini)
+npx --yes pnpm@10.18.3 cli --headless "列出 src 下的 TypeScript 文件"
 ```
 
-> 要求 Node.js ≥ 22.12（推荐 24 LTS）与 pnpm 10。仓库在 Node 24.24.0 上验证。
+`pnpm demo` 在没有 `OPENAI_API_KEY` 时明确打印「mock 模式」；测试始终只用 mock，不联网。
+
+> 要求 Node.js >= 22.12（推荐 24 LTS）。仓库在 Node 24.24.0 上验证。
 
 ## 现在能做什么
 
@@ -57,7 +109,12 @@ pnpm cli --headless "列出 src 下的 TypeScript 文件"
 | 上下文：token 预算、微压缩、阈值压缩、大输出落盘 | ✅ |
 | Provider：OpenAI 兼容、Mock、无密钥回退 | ✅ |
 | CLI：REPL、headless、`--resume`、`--yes` | ✅ |
-| 流式 / 重试 / OS 沙箱 / hook / 子代理 / 评测 | 🚧 见路线图 |
+| 子代理（L2）：冷启动、深度 3、FIFO 3、失败 Report、artifacts 上报 | ✅ |
+| 队长/船员（L3）：Task/Report/ask/owner、独立线程、事件恢复 | ✅ 库 + `harness crew` |
+| 指令分层（L5）：会话/AGENTS.md/规则/全局、预算截断、技能索引 | ✅ 库 + Agent 循环 + `harness instructions` |
+| 变更门禁（L4）：sha/检查/批准令牌/fast-forward、可插拔远端 | ✅ 本地；GitHub 适配器未实现 |
+| 自动化（L6）：间隔/每日、文件持久化、重叠跳过、停机补偿 | ✅ 库 + `harness auto` |
+| 流式 / 重试 / OS 沙箱 / hook / UI / 云端机器 / Slack·Linear | 🚧 见 [capy-parity](docs/architecture/capy-parity.md) |
 
 ## 架构一图
 
@@ -86,6 +143,11 @@ flowchart LR
 | 命令 | 作用 |
 | --- | --- |
 | `pnpm dev` | 启动 REPL（tsx，无需 build） |
+| `pnpm demo` | 五阶段全流程（mock，或检测到 `OPENAI_API_KEY` 时走真实模型） |
+| `pnpm cli crew new "..."` | 起一个 crew 线程并打印 Report |
+| `pnpm cli gate approve <sha>` / `gate merge <branch>` | 本地门禁（令牌 15 分钟） |
+| `pnpm cli auto add/list/pause/resume/remove/tick` | 自动化调度 |
+| `pnpm cli instructions [path]` | 打印该路径会注入哪些指令层 |
 | `pnpm cli --headless "..."` | 单次运行 |
 | `pnpm cli --resume <id>` | 恢复会话 |
 | `pnpm build` | `tsc -b` |
@@ -106,6 +168,9 @@ flowchart LR
 - [会话与轨迹](docs/architecture/session-and-trajectory.md)
 - [Provider](docs/architecture/providers.md)
 - [执行后端与沙箱](docs/architecture/sandbox-backend.md)
+- [编排与子代理](docs/architecture/orchestration.md) · [队长/船员协议](docs/architecture/crew-protocol.md)
+- [指令分层](docs/architecture/instructions.md) · [变更门禁](docs/architecture/change-gate.md) · [自动化](docs/architecture/automations.md)
+- [与 Capy 的能力对照](docs/architecture/capy-parity.md)
 - [快速开始](docs/dev/getting-started.md) · [工程约定](docs/dev/conventions.md) · [测试](docs/dev/testing.md) · [路线图](docs/dev/roadmap.md)
 - [ADR-0001 语言与运行时](docs/decisions/ADR-0001-language-and-runtime.md) · [ADR-0002 事件溯源](docs/decisions/ADR-0002-event-sourced-session.md) · [ADR-0003 权限模型](docs/decisions/ADR-0003-permission-model.md) · [ADR-0004 包与扩展边界](docs/decisions/ADR-0004-package-and-extension-boundary.md) · [ADR-0005 执行后端](docs/decisions/ADR-0005-sandbox-backend.md)
 
@@ -113,10 +178,10 @@ flowchart LR
 
 ```
 packages/
-  core/    agent, context, permissions, providers, sandbox, session, tools, config
-  cli/     args, REPL, headless, rendering
-scripts/   sandbox-poc
-tests/     47 个离线行为测试
+  core/    agent, context, permissions, providers, sandbox, session, tools, thread, subagents, crew, instructions, gate, artifacts, automations
+  cli/     args, REPL, headless, rendering, crew, gate, automations, instructions
+scripts/   sandbox-poc, demo
+tests/     141 个离线行为测试
 docs/      architecture / dev / decisions
 ```
 
@@ -127,7 +192,7 @@ M0 证明的是“循环与记录可信”，M0.5 证明的是“执行后端可
 - bash 走受限直跑后端：realpath/树回收/输出预算/env 白名单，但**不是安全沙箱**；真实隔离在 M2（Linux bwrap/容器、Windows Job Object）。
 - 没有流式、重试、多 provider 路由；provider 失败即 turn 失败。
 - 没有 hook、插件、技能包；扩展需要编译期注册。
-- 没有子代理、并行工具、任务计划；M4 设计见文档。
+- 子代理、crew、指令分层、门禁与自动化已有库与 CLI；仍无常驻调度进程、GitHub 门禁适配器、UI 与云端机器，详见 [capy-parity](docs/architecture/capy-parity.md)。
 - token 估算是字符启发式，不是精确 tokenizer。
 
 路线图与验收标准见 [docs/dev/roadmap.md](docs/dev/roadmap.md)。

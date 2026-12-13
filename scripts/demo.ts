@@ -7,6 +7,7 @@ import {
   CrewRuntime,
   LocalGateRemote,
   MockProvider,
+  OpenAIProvider,
   SessionStore,
   ThreadRuntime,
   loadConfig,
@@ -54,14 +55,19 @@ async function main(): Promise<number> {
 
   const config = loadConfig({
     workspace: dir,
-    provider: "mock",
-    model: "mock-1",
     sessionDir: join(dir, ".harness", "sessions"),
     safety: { mode: "permissive" },
   });
-  const provider = new MockProvider({
-    turns: [spawnCall(), text("subagent: README describes one module"), text("crew: one module, safe to merge")],
-  });
+  const provider = config.apiKey
+    ? new OpenAIProvider({ baseUrl: config.baseUrl, apiKey: config.apiKey, model: config.model })
+    : new MockProvider({
+        turns: [spawnCall(), text("subagent: README describes one module"), text("crew: one module, safe to merge")],
+      });
+  console.log(
+    provider.id === "openai"
+      ? `provider: openai (${provider.model})`
+      : "provider: mock (no OPENAI_API_KEY; local mock mode)",
+  );
   const runtime = new ThreadRuntime({ workspaceRoot: dir });
   const crew = new CrewRuntime({ runtime, config, provider });
 

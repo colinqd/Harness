@@ -57,6 +57,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 | instructions | 🧭 部分 | L5 分层加载器已接 Agent 循环与 instructions 子命令；hook/远程未做 |
 | change-gate | 🧭 部分 | L4 本地门禁 + 令牌事件化 + CLI + demo；GitHub 适配器未实现 |
 | automations | 🧭 部分 | L6 间隔/每日调度、文件持久化、重叠跳过与停机补偿；无常驻进程 |
+| capy-parity | 🧭 对照 | 与 Capy 的能力对照，未做项如实标注 |
 | observability-and-eval | 🚧 计划 | M5 |
 | getting-started | ✅ 可用 | 命令已在 Node 24.24.0 上验证 |
 | conventions | ✅ 可用 | 团队约定 |
