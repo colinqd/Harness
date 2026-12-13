@@ -127,6 +127,13 @@ export {
   type AuthorizeResult,
   type PermissionEngineOptions,
 } from "./permissions/engine.js";
+export {
+  PERMISSIONS_FILE,
+  loadToolRules,
+  matchesToolRule,
+  ruleFor,
+  type ToolRules,
+} from "./permissions/rules.js";
 
 export * from "./thread/index.js";
 export * from "./memory/index.js";
@@ -142,6 +149,7 @@ export * from "./gate/index.js";
 export * from "./artifacts/index.js";
 
 export * from "./automations/index.js";
+export * from "./mcp/index.js";
 
 export {
   DEFAULT_MODEL,

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { SessionStore, VERSION, type HarnessConfig } from "@harness/core";
+import { SessionStore, VERSION, loadMcpTools, type HarnessConfig } from "@harness/core";
 import { parseArgs, usage } from "./args.js";
 import { runHeadless } from "./headless.js";
 import { runRepl } from "./repl.js";
@@ -14,8 +14,13 @@ import { runModelsCommand } from "./models.js";
 import { runMemoryCommand } from "./memory.js";
 import { runWebCommand } from "./web.js";
 import { runDoctorCommand } from "./doctor.js";
+import { runMcpCommand } from "./mcp.js";
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  if (argv[0] === "mcp") {
+    return await runMcpCommand(argv.slice(1));
+  }
+
   if (argv[0] === "doctor") {
     return await runDoctorCommand(argv.slice(1));
   }
@@ -120,23 +125,38 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     });
   }
 
-  if (args.headless !== undefined) {
-    return await runHeadless({
+  const mcp = await loadMcpTools(activeConfig.workspace).catch((error: unknown) => {
+    process.stderr.write(`[harness] mcp disabled: ${error instanceof Error ? error.message : String(error)}\n`);
+    return undefined;
+  });
+  for (const server of mcp?.servers ?? []) {
+    if (server.status === "failed") process.stderr.write(`[harness] mcp server ${server.name} failed: ${server.error ?? "unknown"}\n`);
+  }
+  const extraTools = mcp && mcp.tools.length > 0 ? mcp.tools : undefined;
+
+  try {
+    if (args.headless !== undefined) {
+      return await runHeadless({
+        config: activeConfig,
+        provider,
+        session,
+        prompt: args.headless,
+        autoApprove: args.yes,
+        ...(extraTools ? { extraTools } : {}),
+      });
+    }
+
+    return await runRepl({
       config: activeConfig,
       provider,
       session,
-      prompt: args.headless,
+      store,
       autoApprove: args.yes,
+      ...(extraTools ? { extraTools } : {}),
     });
+  } finally {
+    await mcp?.close();
   }
-
-  return await runRepl({
-    config: activeConfig,
-    provider,
-    session,
-    store,
-    autoApprove: args.yes,
-  });
 }
 
 main()

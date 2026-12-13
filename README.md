@@ -187,6 +187,7 @@ npx --yes pnpm@10.18.3 demo
 | 记忆：`.harness/memory/entries.jsonl` + 独立指令层 + `harness memory` | ✅ |
 | 本地看板：`harness web`（只读、3 秒轮询 JSON、无写入口） | ✅ |
 | 环境自检：`harness doctor`（node/git/key/网关/价格/daemon/worktree/.harness，`--json`） | ✅ |
+| MCP 客户端：stdio + streamable HTTP、`mcp__<server>__<tool>`、前缀权限规则、失败隔离 | ✅ 库 + `harness mcp` |
 | 线程工作区：默认 `git worktree`（分支 `harness/<id>`）、`--workspace`、`thread rm` | ✅ |
 | 子代理（L2）：冷启动、深度 3、FIFO 3、失败 Report、artifacts 上报 | ✅ |
 | 队长/船员（L3）：Task/Report/ask/owner、独立线程、事件恢复 | ✅ 库 + `harness crew` |

@@ -120,6 +120,7 @@ export function usage(): string {
     "  harness threads                 list threads, status and cost",
     "  harness web                     read-only board for threads, automations and memory",
     "  harness doctor                  check node, git, key, gateway, worktree, .harness write access",
+    "  harness mcp <list|tools|add|remove>   external MCP servers as mcp__<server>__<tool>",
     "  harness thread logs <id>        print a thread event log",
     "",
     "options:",

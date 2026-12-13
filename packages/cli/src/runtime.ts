@@ -5,6 +5,7 @@ import {
   PermissionEngine,
   createDefaultRegistry,
   createSafetyPolicy,
+  loadToolRules,
   loadConfig,
   resolveModel,
   type AgentEvent,
@@ -12,6 +13,7 @@ import {
   type ConfigOverrides,
   type HarnessConfig,
   type Provider,
+  type ToolDefinition,
   type ProviderKind,
   type SafetyMode,
   type Session,
@@ -127,14 +129,17 @@ export interface CreateAgentOptions {
   onEvent?: (event: AgentEvent) => void;
   approval?: ApprovalHandler;
   autoApprove?: boolean;
+  /** Tools registered on top of the built-in set (MCP servers, for example). */
+  extraTools?: ToolDefinition<Record<string, unknown>>[];
 }
 
 export function createAgent(options: CreateAgentOptions): Agent {
   const tools = createDefaultRegistry({ maxOutputChars: options.config.toolOutputLimit });
+  for (const tool of options.extraTools ?? []) tools.register(tool);
   const approval: ApprovalHandler | undefined =
     options.approval ?? (options.autoApprove ? async () => true : undefined);
   const permissions = new PermissionEngine({
-    policy: createSafetyPolicy({ mode: options.config.safety.mode }),
+    policy: createSafetyPolicy({ mode: options.config.safety.mode, rules: loadToolRules(options.config.workspace) }),
     ...(approval ? { approval } : {}),
   });
 

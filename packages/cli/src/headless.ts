@@ -1,4 +1,4 @@
-import type { HarnessConfig, Provider, Session } from "@harness/core";
+import type { HarnessConfig, Provider, Session, ToolDefinition } from "@harness/core";
 import { renderEvent } from "./render.js";
 import { createAgent } from "./runtime.js";
 
@@ -8,6 +8,8 @@ export interface HeadlessOptions {
   session: Session;
   prompt: string;
   autoApprove: boolean;
+  /** MCP tools (and anything else) registered on top of the built-ins. */
+  extraTools?: ToolDefinition<Record<string, unknown>>[];
 }
 
 export async function runHeadless(options: HeadlessOptions): Promise<number> {
@@ -16,6 +18,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     provider: options.provider,
     session: options.session,
     autoApprove: options.autoApprove,
+    ...(options.extraTools ? { extraTools: options.extraTools } : {}),
     onEvent: (event) =>
       renderEvent(event, {
         out: process.stderr,

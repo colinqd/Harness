@@ -2,6 +2,7 @@ import { HarnessError, PathEscapeError } from "../errors.js";
 import { inspectBashCommand, touchesProtectedSafetyPath } from "../tools/bash-guard.js";
 import { isProtectedSafetyTarget, resolveWorkspacePath } from "../tools/path.js";
 import type { PermissionPolicy, PolicyVerdict } from "./policy.js";
+import { ruleFor, type ToolRules } from "./rules.js";
 import { isSensitiveCommand, isSensitivePath } from "./policy.js";
 
 export type SafetyMode = "strict" | "standard" | "permissive" | "off";
@@ -112,11 +113,21 @@ function isNetworkCommand(command: string): boolean {
  * mode switch; `off` only disables approval and path/command restrictions, not
  * the audit trail or the switch's own immutability.
  */
-export function createSafetyPolicy(options: { mode: SafetyMode }): PermissionPolicy {
+export function createSafetyPolicy(options: { mode: SafetyMode; rules?: ToolRules }): PermissionPolicy {
   const mode = options.mode;
+  const rules = options.rules;
   return {
     evaluate(request): PolicyVerdict {
       const { tool, input, workspace } = request;
+      // Explicit rules win: a deny rule is a hard no, an allow rule skips the mode
+      // table. This is how `mcp__github__*` gets allowlisted without also opening
+      // every other external tool.
+      if (rules) {
+        const denied = ruleFor(tool.name, rules.deny);
+        if (denied) return deny("rules.deny", `${tool.name} matches the deny rule ${denied}`);
+        const allowed = ruleFor(tool.name, rules.allow);
+        if (allowed) return allow("rules.allow", `${tool.name} matches the allow rule ${allowed}`);
+      }
       const record = (input ?? {}) as Record<string, unknown>;
       const path = typeof record.path === "string" ? record.path : undefined;
       const command = tool.name === "bash" && typeof record.command === "string" ? record.command : undefined;

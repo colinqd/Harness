@@ -4,6 +4,7 @@ import type { HarnessConfig } from "../config.js";
 import { HarnessError } from "../errors.js";
 import { PermissionEngine } from "../permissions/engine.js";
 import { createSafetyPolicy } from "../permissions/safety.js";
+import { loadToolRules } from "../permissions/rules.js";
 import { costOf, loadPricing, type PriceTable } from "../pricing.js";
 import { SessionStore } from "../session/store.js";
 import { ThreadRuntime, type ThreadRunner } from "../thread/runtime.js";
@@ -221,7 +222,7 @@ export class Scheduler {
       config,
       provider,
       tools: createDefaultRegistry({ maxOutputChars: this.config.toolOutputLimit }),
-      permissions: new PermissionEngine({ policy: createSafetyPolicy({ mode: config.safety.mode }) }),
+      permissions: new PermissionEngine({ policy: createSafetyPolicy({ mode: config.safety.mode, rules: loadToolRules(config.workspace) }) }),
       session,
     });
     const result = await agent.runTurn(prompt, { signal });
