@@ -38,6 +38,17 @@ export function formatInstructions(
       loaded.skills.length > 0 ? ` (${loaded.skills.map((skill) => skill.name).join(", ")})` : ""
     }`,
   );
+  for (const skill of loaded.skills) {
+    const when = skill.when && skill.when.length > 0 ? ` when=${skill.when.join(",")}` : "";
+    const relevant = skill.relevant ? " 【相关】" : "";
+    lines.push(`  ${skill.name.padEnd(20)} source=${skill.source.padEnd(9)}${when}${relevant}`);
+  }
+  if (loaded.invalidSkills.length > 0) {
+    lines.push(`skill problems: ${loaded.invalidSkills.length}`);
+    for (const item of loaded.invalidSkills) {
+      lines.push(`  ${item.path}  ${item.reason} (${item.code})`);
+    }
+  }
   return `${lines.join("\n")}\n`;
 }
 

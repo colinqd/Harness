@@ -91,8 +91,11 @@ Follow the repository's existing conventions before inventing new ones.
 
 ## skills index (load on demand)
 
-- deploy: Ship the service and verify the health endpoint (~/skills/deploy/SKILL.md)
+- deploy: Ship the service and verify the health endpoint (workspace · .harness/skills/deploy/SKILL.md)
+- api: Add an endpoint the house way 【相关: src/api/**】 (repo · skills/api/SKILL.md)
 ```
+
+技能索引来自 `packages/core/src/skills/`（三层发现、frontmatter 与 `when` 标注），详见 [skills](skills.md)；这里只放 name + description + 来源，正文按需读取。
 
 每层都有 `##` 标题写明来源，模型和人都能对上号；截断时多一个 `## truncated` 段落。
 

@@ -9,11 +9,15 @@ function write(path: string, content: string): void {
   writeFileSync(path, content, "utf8");
 }
 
+/** Global skills live under `home`; tests never read the developer's own ~/.harness. */
+let HOME = "";
+
 describe("instructions", () => {
   let workspace: TestWorkspace;
 
   beforeEach(() => {
     workspace = createWorkspace();
+    HOME = join(workspace.dir, "home");
   });
 
   afterEach(() => workspace.cleanup());
@@ -27,6 +31,7 @@ describe("instructions", () => {
 
     const loaded = loadInstructions({
       workspace: workspace.dir,
+      home: HOME,
       targetPath: "src/api/users.ts",
       globalPath,
       sessionInstructions: ["session rule: answer in Chinese"],
@@ -57,11 +62,11 @@ describe("instructions", () => {
       ["---", 'paths: ["src/api/**"]', "---", "api rule body: never log tokens"].join("\n"),
     );
 
-    const hit = loadInstructions({ workspace: workspace.dir, targetPath: "src/api/users.ts" });
+    const hit = loadInstructions({ workspace: workspace.dir, home: HOME, targetPath: "src/api/users.ts" });
     expect(hit.layers.some((layer) => layer.source === "rule")).toBe(true);
     expect(hit.text).toContain("api rule body: never log tokens");
 
-    const miss = loadInstructions({ workspace: workspace.dir, targetPath: "src/web/page.ts" });
+    const miss = loadInstructions({ workspace: workspace.dir, home: HOME, targetPath: "src/web/page.ts" });
     expect(miss.layers.some((layer) => layer.source === "rule")).toBe(false);
     expect(miss.text).not.toContain("api rule body");
   });
@@ -74,16 +79,16 @@ describe("instructions", () => {
     expect(matchesGlob("docs/**", "docs/architecture/x.md")).toBe(true);
     expect(matchesGlob("docs/**", "src/docs/x.md")).toBe(false);
 
-    const loaded = loadInstructions({ workspace: workspace.dir, targetPath: "src/index.ts" });
+    const loaded = loadInstructions({ workspace: workspace.dir, home: HOME, targetPath: "src/index.ts" });
     expect(loaded.layers.some((layer) => layer.source === "rule")).toBe(false);
 
-    const withoutTarget = loadInstructions({ workspace: workspace.dir });
+    const withoutTarget = loadInstructions({ workspace: workspace.dir, home: HOME });
     expect(withoutTarget.layers.some((layer) => layer.source === "rule")).toBe(false);
   });
 
   it("truncates low priority layers and marks them in the context", () => {
     write(join(workspace.dir, "AGENTS.md"), "project rule line about conventions\n".repeat(80));
-    const loaded = loadInstructions({ workspace: workspace.dir, budgetTokens: 40 });
+    const loaded = loadInstructions({ workspace: workspace.dir, home: HOME, budgetTokens: 40 });
 
     expect(loaded.skipped.length).toBeGreaterThan(0);
     expect(loaded.skipped.some((item) => item.label.includes("project AGENTS.md"))).toBe(true);
@@ -107,7 +112,7 @@ describe("instructions", () => {
       ].join("\n"),
     );
 
-    const loaded = loadInstructions({ workspace: workspace.dir });
+    const loaded = loadInstructions({ workspace: workspace.dir, home: HOME });
     expect(loaded.skills).toHaveLength(1);
     expect(loaded.text).toContain("deploy");
     expect(loaded.text).toContain("Ship the service and verify the health endpoint");
@@ -120,7 +125,7 @@ describe("instructions", () => {
   });
 
   it("runs on an empty workspace with only the built-in default", () => {
-    const loaded = loadInstructions({ workspace: workspace.dir });
+    const loaded = loadInstructions({ workspace: workspace.dir, home: HOME });
 
     expect(loaded.layers.map((layer) => layer.source)).toEqual(["default"]);
     expect(loaded.skipped).toEqual([]);

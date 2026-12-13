@@ -28,6 +28,8 @@ export interface AgentInstructionOptions {
   sessionInstructions?: string[];
   budgetTokens?: number;
   skillsDir?: string;
+  /** Overrides `~` for the global skill root (tests). */
+  home?: string;
   enabled?: boolean;
   /** Long-lived memory injected between session instructions and project files. */
   memory?: {
@@ -432,6 +434,7 @@ export function loadInstructionContext(options: {
     ...(settings.sessionInstructions ? { sessionInstructions: settings.sessionInstructions } : {}),
     ...(settings.budgetTokens !== undefined ? { budgetTokens: settings.budgetTokens } : {}),
     ...(settings.skillsDir ? { skillsDir: settings.skillsDir } : {}),
+    ...(settings.home ? { home: settings.home } : {}),
   });
 }
 

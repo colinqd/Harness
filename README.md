@@ -52,6 +52,7 @@ harness models                                      # 看这个令牌能用哪�
 harness web                                         # 只读看板：线程/自动化/记忆，默认 127.0.0.1:7788
 harness threads --json | jq -r '.threads[] | select(.status=="failed") | .id'   # 管道用：一行 JSON + 退出码 0/1/2/3
 harness doctor                                      # 环境自检：node/git/key/网关/价格/daemon/worktree/.harness
+harness skills                                      # SKILL.md 三层发现、frontmatter 与正文
 node scripts/e2e-parallel.mjs                       # 三条 crew 线程并行改同一仓库的不同文件，再逐个门禁合并
 harness --headless "读 package.json 回答版本号" --model <id>
 ```
@@ -189,6 +190,7 @@ npx --yes pnpm@10.18.3 demo
 | 环境自检：`harness doctor`（node/git/key/网关/价格/daemon/worktree/.harness，`--json`） | ✅ |
 | MCP 客户端：stdio + streamable HTTP、`mcp__<server>__<tool>`、前缀权限规则、失败隔离 | ✅ 库 + `harness mcp` |
 | Hooks：`.harness/hooks/` 的 `preToolUse` / `postToolUse` / `userPrompt`、fail-closed、审计 | ✅ 库 + Agent 循环 |
+| 技能：三层发现（`.harness/skills` → `skills` → `~/.harness/skills`）、frontmatter、`when` 相关标注、`harness skills` | ✅ 库 + Agent 循环 + CLI |
 | 线程工作区：默认 `git worktree`（分支 `harness/<id>`）、`--workspace`、`thread rm` | ✅ |
 | 子代理（L2）：冷启动、深度 3、FIFO 3、失败 Report、artifacts 上报 | ✅ |
 | 队长/船员（L3）：Task/Report/ask/owner、独立线程、事件恢复 | ✅ 库 + `harness crew` |

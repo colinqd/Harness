@@ -30,6 +30,8 @@
 | `harness memory list --json` | `{"entries":[MemoryEntry…],"path":"…/.harness/memory/entries.jsonl"}` |
 | `harness auto list --json` | `{"automations":[{"id","prompt","enabled","spec","nextRunAt","lastRunAt?","lastRunCostText?","runningSince?"}…]}` |
 | `harness models --json` | `{"gateway":"https://…/v1","models":[{"id","price":"$0.6/1M in · $2.4/1M out"｜null}…],"count":2,"warning"?:"…"}` |
+| `harness skills list --json` | `{"skills":[{"name","description","source","path","when?","allowedTools?","relevant"}…],"invalid":[{"path","reason","code":"skill_invalid"}…]}` |
+| `harness skills show <name> --json` | `{"name","description","source","path","relevant","body"}`；找不到或文件坏了 → 退出码 1、stdout 为空 |
 | `harness crew new "<task>" --json` | `{"threadId","status","failed","workspace","workspaceKind","conclusion","artifacts":[…],"needs":[…],"asks":n,"cost":CostInfo,"costText":"…"}` |
 
 `ThreadRow` 与 `harness web` 的 `/api/threads` 完全同构（`id,title,status,model,parentId?,workspace,workspaceKind,updatedAt,events,cost,costText`），所以同一个 jq 表达式能同时吃 CLI 和 HTTP 两边：

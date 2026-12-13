@@ -5,13 +5,13 @@ import { estimateTextTokens } from "../context/manager.js";
 import { selectMemories } from "../memory/select.js";
 import { DEFAULT_MEMORY_BUDGET, type MemoryEntry } from "../memory/types.js";
 import { HarnessError } from "../errors.js";
+import { discoverSkills, listSkills, loadSkill, matchesGlob, type InvalidSkill, type SkillIndexEntry } from "../skills/index.js";
 import {
   BUILTIN_INSTRUCTIONS,
   DEFAULT_INSTRUCTION_BUDGET,
   type InstructionLayer,
   type InstructionSource,
   type LoadedInstructions,
-  type SkillIndexEntry,
   type SkippedInstruction,
 } from "./types.js";
 
@@ -23,6 +23,8 @@ export interface LoadInstructionsOptions {
   sessionInstructions?: string[];
   budgetTokens?: number;
   skillsDir?: string;
+  /** Overrides `~` for the global skill root; tests pass a temp directory. */
+  home?: string;
   /** Long-lived memory entries to inject as their own layer. */
   memory?: MemoryLayerOptions;
 }
@@ -100,8 +102,13 @@ export function loadInstructions(options: LoadInstructionsOptions): LoadedInstru
   layers.push(makeLayer("default", "built-in default", BUILTIN_INSTRUCTIONS, 10));
 
   const selected = selectWithinBudget(layers, budgetTokens);
-  const skills = listSkills(workspace, options.skillsDir);
-  const text = renderInstructions(selected.layers, selected.skipped, budgetTokens, skills);
+  const discovered = discoverSkills({
+    workspace,
+    ...(options.skillsDir ? { skillsDir: options.skillsDir } : {}),
+    ...(options.home ? { home: options.home } : {}),
+    ...(options.targetPath ? { targetPath: options.targetPath } : {}),
+  });
+  const text = renderInstructions(selected.layers, selected.skipped, budgetTokens, discovered.skills, discovered.invalid);
 
   return {
     layers: selected.layers,
@@ -109,58 +116,12 @@ export function loadInstructions(options: LoadInstructionsOptions): LoadedInstru
     text,
     tokens: selected.layers.reduce((total, layer) => total + layer.tokens, 0),
     budgetTokens,
-    skills,
+    skills: discovered.skills,
+    invalidSkills: discovered.invalid,
   };
 }
 
-export function listSkills(workspace: string, skillsDir?: string): SkillIndexEntry[] {
-  const root = resolve(skillsDir ?? join(workspace, "skills"));
-  if (!existsSync(root)) return [];
-  const entries: SkillIndexEntry[] = [];
-  for (const name of readdirSync(root).sort()) {
-    const file = join(root, name, "SKILL.md");
-    if (!existsSync(file)) continue;
-    const parsed = parseFrontmatter(readText(file));
-    const fallback = fallbackSkillMeta(parsed.body);
-    entries.push({
-      name: parsed.name ?? name,
-      description: parsed.description ?? fallback.description ?? "",
-      path: file,
-    });
-  }
-  return entries;
-}
-
-export function loadSkill(
-  workspace: string,
-  name: string,
-  skillsDir?: string,
-): { entry: SkillIndexEntry; content: string } {
-  const entry = listSkills(workspace, skillsDir).find((item) => item.name === name);
-  if (!entry) throw new HarnessError(`unknown skill: ${name}`, "skill_not_found");
-  return { entry, content: readText(entry.path) };
-}
-
-export function matchesGlob(pattern: string, path: string): boolean {
-  const normalizedPattern = pattern.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
-  const normalizedPath = path.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
-  let source = "";
-  for (let index = 0; index < normalizedPattern.length; index += 1) {
-    const char = normalizedPattern[index]!;
-    const next = normalizedPattern[index + 1];
-    if (char === "*" && next === "*") {
-      source += ".*";
-      index += 1;
-    } else if (char === "*") {
-      source += "[^/]*";
-    } else if (char === "?") {
-      source += "[^/]";
-    } else {
-      source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-    }
-  }
-  return new RegExp(`^${source}$`).test(normalizedPath);
-}
+export { listSkills, loadSkill, matchesGlob };
 
 function collectNestedAgents(workspace: string, targetPath?: string): string[] {
   if (!targetPath || targetPath.trim() === "") return [];
@@ -232,6 +193,7 @@ function renderInstructions(
   skipped: SkippedInstruction[],
   budgetTokens: number,
   skills: SkillIndexEntry[],
+  invalidSkills: InvalidSkill[],
 ): string {
   const used = layers.reduce((total, layer) => total + layer.tokens, 0);
   const blocks: string[] = [`# Instructions (harness)`, `budget ${budgetTokens} tokens, used ${used} tokens`];
@@ -247,7 +209,14 @@ function renderInstructions(
   if (skills.length > 0) {
     blocks.push("## skills index (load on demand)");
     for (const skill of skills) {
-      blocks.push(`- ${skill.name}: ${skill.description} (${displayPath(skill.path)})`);
+      const marker = skill.relevant ? ` 【相关: ${skill.matchedWhen ?? skill.when?.join(", ") ?? ""}】` : "";
+      blocks.push(`- ${skill.name}: ${skill.description}${marker} (${skill.source} · ${displayPath(skill.path)})`);
+    }
+  }
+  if (invalidSkills.length > 0) {
+    blocks.push("## skill problems");
+    for (const item of invalidSkills) {
+      blocks.push(`- ${displayPath(item.path)}: ${item.reason} (${item.code})`);
     }
   }
   return blocks.join("\n\n");

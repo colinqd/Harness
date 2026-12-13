@@ -21,7 +21,7 @@ harness 已经具备 Capy 六层里的**协议与本地执行**：事件日志�
 | 变更门禁（sha/检查/批准/fast-forward） | ✅ 本地 + GitHub | `packages/core/src/gate/`、`docs/architecture/change-gate.md` | GitHub 适配器已实现，未用真 token 实测 |
 | 自动化（间隔/每日、去重、补偿） | ✅ 库 + CLI + daemon | `packages/core/src/automations/`、`docs/architecture/automations.md` | 单机常驻，没有跨机器调度 |
 | 记忆（跨会话长期记忆） | 🚧 部分 | 指令分层里的全局 `~/.harness/AGENTS.md` 是唯一跨会话载体 | 没有条目化记忆、写入/去重/检索 |
-| 技能（SKILL.md 索引 + 按需读取） | 🚧 部分 | `instructions/loader.ts` 的 `listSkills` / `loadSkill` | 没有技能发现（插件/市场）、没有自动触发 |
+| 技能（发现 + frontmatter + 索引 + 按需读取） | ✅ 已实现（库 + CLI） | `packages/core/src/skills/`、`docs/architecture/skills.md` | 没有安装/市场通道；`allowed-tools` 只是声明；`when` 只做 glob |
 | GitHub PR / review / checks 集成 | ❌ 未做 | `gate/github.ts` 是抛 `gate_adapter_unavailable` 的空壳 | 需要 gh CLI 或 token（`contents:write`、`pull_requests:write`），以及 PR/check runs/review 的映射 |
 | 常驻调度（automation daemon） | ✅ 已实现 | `packages/core/src/automations/daemon.ts`、`docs/architecture/automations.md` §6 | 由系统 supervisor 拉起前需自己保活 |
 | UI（threads/pulls/drive 浏览与预览） | ❌ 未做 | 只有 CLI 与 JSONL | 无前端、无预览服务 |

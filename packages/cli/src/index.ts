@@ -15,8 +15,13 @@ import { runMemoryCommand } from "./memory.js";
 import { runWebCommand } from "./web.js";
 import { runDoctorCommand } from "./doctor.js";
 import { runMcpCommand } from "./mcp.js";
+import { runSkillsCommand } from "./skills.js";
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  if (argv[0] === "skills") {
+    return await runSkillsCommand(argv.slice(1));
+  }
+
   if (argv[0] === "mcp") {
     return await runMcpCommand(argv.slice(1));
   }

@@ -13,7 +13,8 @@
       "@harness/cli/crew": ["./packages/cli/src/crew.ts"],
       "@harness/cli/gate": ["./packages/cli/src/gate.ts"],
       "@harness/cli/automations": ["./packages/cli/src/automations.ts"],
-      "@harness/cli/models": ["./packages/cli/src/models.ts"]
+      "@harness/cli/models": ["./packages/cli/src/models.ts"],
+      "@harness/cli/skills": ["./packages/cli/src/skills.ts"]
     }
   },
   "include": ["tests/**/*.ts", "scripts/**/*.ts", "packages/*/src/**/*.ts", "vitest.config.ts"]

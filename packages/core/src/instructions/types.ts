@@ -17,11 +17,9 @@ export interface SkippedInstruction {
   reason: "budget";
 }
 
-export interface SkillIndexEntry {
-  name: string;
-  description: string;
-  path: string;
-}
+import type { InvalidSkill, SkillIndexEntry } from "../skills/types.js";
+
+export type { SkillIndexEntry } from "../skills/types.js";
 
 export interface LoadedInstructions {
   layers: InstructionLayer[];
@@ -30,6 +28,8 @@ export interface LoadedInstructions {
   tokens: number;
   budgetTokens: number;
   skills: SkillIndexEntry[];
+  /** SKILL.md files that exist but could not be parsed; reported, never fatal. */
+  invalidSkills: InvalidSkill[];
 }
 
 export const DEFAULT_INSTRUCTION_BUDGET = 2_000;
