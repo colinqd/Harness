@@ -278,4 +278,27 @@ describe("harness doctor", () => {
     expect(gateway.detail).toContain("HTTP 403");
     expect(gateway.hint).toContain("harness models");
   });
+
+  it("quotes no status code when the gateway returns an empty model list", async () => {
+    // A reachable gateway with no models is not an HTTP failure; "HTTP ?" would read
+    // like a broken diagnostic.
+    const empty = (async () =>
+      new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+
+    const result = await capture(() =>
+      runDoctorCommand(["--json", "--cwd", workspace.dir], {
+        cwd: workspace.dir,
+        env: { OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: "https://gateway.example/v1" } as NodeJS.ProcessEnv,
+        fetchImpl: empty,
+      }),
+    );
+
+    const body = JSON.parse(result.stdout.trim()) as { checks: DoctorCheck[] };
+    const gateway = body.checks.find((check) => check.name === "gateway")!;
+    expect(gateway.detail).toContain("模型列表不可用");
+    expect(gateway.detail).not.toContain("?");
+  });
 });

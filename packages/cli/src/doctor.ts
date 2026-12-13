@@ -246,14 +246,14 @@ async function checkGateway(
         return {
           name: "gateway",
           status: "fail",
-          detail: `模型列表不可用：账号分组或额度不足（HTTP ${probeStatus(error) ?? "?"}）`,
+          detail: `模型列表不可用：账号分组或额度不足${httpNote(probeStatus(error))}`,
           hint: "检查网关侧账号：分组权限、额度/余额；恢复后重跑 doctor（换令牌或分组也能解决）",
         };
       }
       return {
         name: "gateway",
         status: "warn",
-        detail: `模型列表不可用：${baseUrl} 拒绝或没有返回模型（HTTP ${probeStatus(error) ?? "?"}）`,
+        detail: `模型列表不可用：${baseUrl} 拒绝或没有返回模型${httpNote(probeStatus(error))}`,
         hint: "令牌可能仍能对话，但列不出模型：用 --model <id> 指定已知模型，或先跑 harness models",
       };
     }
@@ -278,7 +278,7 @@ async function checkGateway(
       return {
         name: "gateway",
         status: "fail",
-        detail: `${baseUrl} 拒绝了模型列表请求（HTTP ${status ?? "?"}）`,
+        detail: `${baseUrl} 拒绝了模型列表请求${httpNote(status)}`,
         hint: "a reachable gateway should answer /models; check the base URL and the token",
       };
     }
@@ -314,6 +314,14 @@ function denialKind(text: string): "account" | "permission" {
 }
 
 /** A 403 on /models is a permission fact, not a broken network, so the caller decides. */
+/**
+ * "（HTTP 403）" only when we actually know the status: a reachable gateway that
+ * returns no models has no status code to quote, and "HTTP ?" reads like a bug.
+ */
+function httpNote(status: number | undefined): string {
+  return status === undefined ? "" : `（HTTP ${status}）`;
+}
+
 function probeStatus(error: unknown): number | undefined {
   const message = error instanceof Error ? error.message : String(error);
   const match = /HTTP (\d{3})/.exec(message);
