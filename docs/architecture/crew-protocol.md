@@ -1,6 +1,6 @@
 # 队长与船员协议（L3）
 
-> 状态：L3 第 2 步——契约已接到工具层（`spawn_crew_thread` + `CrewRuntime`，`packages/core/src/crew/`）。仍然没有 UI、没有跨机器、没有 ask 超时与 owner 过期回收。
+> 状态：L3 第 3 步——契约已接到工具层（`spawn_crew_thread` + `CrewRuntime`），artifacts 有上报通道，ask 有 30 分钟超时、owner 有 60 分钟 lease，两者都从事件日志恢复。仍然没有 UI、没有跨机器。
 
 ## 0. 结论
 
@@ -81,7 +81,7 @@ Captain 不是新的运行时对象：它是一个承担分发与决策职责的
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
 | `conclusion` | 是 | 结论本身，不是过程叙述 |
-| `artifacts` | 是 | 产物路径数组，相对 workspace；没有就是空数组 |
+| `artifacts` | 是 | `[{ path, kind, bytes }]`，path 必须是 workspace 相对路径；没有就是空数组 |
 | `needs_parent` | 是 | 父必须知道或必须做的事；不是疑问句 |
 | `cost` | 是 | `inputTokens` / `outputTokens`，可选 `dollars` |
 | `asks` | 否 | 需要拍板的事项，见第 4 节 |
@@ -89,6 +89,7 @@ Captain 不是新的运行时对象：它是一个承担分发与决策职责的
 - 成功与失败**同构**：失败报告 `conclusion` 说明失败原因，`needs_parent` 给出父要处理的点，不让父写两套解析。这与 L2 的失败 Report 语义一致。
 - `conclusion` 不写过程。过程在子单元的日志里，父需要细节按 id 去读，而不是把步骤倒进自己的上下文。
 - `cost` 必填是为了让父做预算：没有数字就无法判断这次分工是否值得。
+- `artifacts` 由子单元里的 `report_artifact` 工具上报：校验 realpath 后必须落在 workspace 内、必须是已存在的普通文件；大于 10MB 的文件只记录 `bytes`、不读内容；`readArtifact(workspace, artifact)` 供父按需读取（超限抛 `artifact_too_large`）。错误码 `artifact_outside_workspace` / `artifact_missing` / `artifact_not_file`。
 
 ## 4. ask 升格协议
 
@@ -109,6 +110,7 @@ Captain 不是新的运行时对象：它是一个承担分发与决策职责的
 校验规则（`validateAsk`）：
 
 - `options` 1–4 条，`label` 唯一。
+- ask 默认 30 分钟过期（`expiresAt` 随 ask 记录）；到期未结算由 `pendingAsks` / `expiredAsks` 触发一次 `crew_ask_expired` 事件，状态是 `expired` 而不是 `rejected`——「没人答」和「明确否掉」是两回事。过期后 `assertAsksSettled` 不再阻塞，但再回答会得到 `crew_ask_expired`。
 - 两条及以上选项时 `recommended` 必填，且下标必须在范围内（`crew_ask_missing_recommended` / `crew_ask_invalid_recommended`）。
 - 结构不合法 → `crew_ask_invalid`。
 
@@ -123,13 +125,14 @@ Captain 不是新的运行时对象：它是一个承担分发与决策职责的
 
 ## 5. 单一所有者
 
-每个工作单元有 `owner` 字段，同一时刻只有一个写者：
+每个工作单元有 `owner` 字段和 60 分钟 lease，同一时刻只有一个写者：
 
 - `claimOwnership(state, claimant)`：空位可占用；同一人重复 claim 幂等；被他人占用时抛 `crew_owner_conflict`。
 - `transferOwnership({ state, from, to })`：只有当前 owner 能转交；空位不能 transfer（应先 claim）；`to` 不能为空。
+- `CrewRuntime.renewOwner`：续租写 `crew_owner_renewed` 并延长 lease；lease 到期后第一次有人 claim，先写 `crew_owner_released` 再完成认领。
 - 其他角色（队长、观察者、其他船员）只读，产出 Report，不改工作区。
 
-所有权变更写 `crew_owner_changed` 事件 `{ threadId, from?, to, by?, reason? }`，初始 owner 记在 `crew_spawned.owner`；回放时能还原「谁在什么时候写过」。
+所有权变更写 `crew_owner_changed` 事件 `{ threadId, from?, to, by?, reason?, leaseUntil? }`，初始 owner 与 lease 记在 `crew_spawned.owner` / `ownerLeaseUntil`；续租写 `crew_owner_renewed`，到期回收写 `crew_owner_released`。回放时能还原「谁在什么时候写过、lease 什么时候到期」。
 
 为什么：两个写者同时改同一文件，冲突要到 git 合并或测试失败才暴露，代价远高于一次显式转移。代价是 owner 线程失败或超时后没人能接手，必须有人显式 transfer——超时回收和心跳同样留给执行器。
 
@@ -148,7 +151,7 @@ Captain 不是新的运行时对象：它是一个承担分发与决策职责的
   - `escalateAsk` → `crew_ask_escalated`（交给上层）。
   `assertAsksSettled` 在还有未结算 ask 时抛 `crew_ask_unresolved`，这就是“不许静默丢弃”的执行点。
 - **owner**：创建线程时 `claimOwnership(unitId=threadId, "crew:<threadId>")` 并写进 `crew_spawned.owner`，结束后不自动释放；`claimOwner` / `transferOwner` 成功时写 `crew_owner_changed`，换人会得到 `crew_owner_conflict`，只能显式转交。
-- **重启恢复**：`CrewRuntime.recover(parentSession)` 扫父日志的 `crew_spawned` / `crew_report` / `crew_decision` / `crew_ask_rejected` / `crew_ask_escalated` / `crew_owner_changed`，重建 asks、结算状态与 owner；重启后 `assertAsksSettled` 与 `pendingAsks` 的判断和重启前一致。
+- **重启恢复**：`CrewRuntime.recover(parentSession)` 扫父日志的 `crew_spawned` / `crew_report` / `crew_decision` / `crew_ask_rejected` / `crew_ask_escalated` / `crew_ask_expired` / `crew_owner_changed` / `crew_owner_renewed` / `crew_owner_released`，重建 asks、结算状态、owner 与 lease 截止时间；到期时间取自事件，不重新计时。
 - **失败语义**：provider 抛错或 turn 非 `completed` 时返回失败 Report（`conclusion: "crew thread failed: ..."`，`needs_parent` 带原因），父拿到 `isError: true` 的 tool result 与 `crew_report.failed`。
 
 代价与缺口：恢复依赖父会话日志，换一个父会话就重建不出原来的 crew；crew 线程用独立工作区，父要访问产物得走 `artifacts` 路径；没有 UI，ask 只能由上层代码或队长 agent 处理。
@@ -161,5 +164,6 @@ Captain 不是新的运行时对象：它是一个承担分发与决策职责的
 ## 8. 边界与下一步
 
 - 已接工具层，但没接 CLI：`spawn_crew_thread` 只注册给调用方（队长 agent 或库使用者）。
-- 未定：ask 超时、owner 过期回收、队长自身的执行器、跨机器信任模型。
+- 未定：队长自身的执行器、跨机器信任模型、ask 超时后的自动重派。
+- owner lease 与 ask 超时都需要有人触发清扫：目前是在 `pendingAsks` / `claimOwner` 这类调用里惰性执行，没有后台定时器。
 - 恢复只覆盖父会话里出现过的 crew；crew 线程自己的日志还没有接回放。

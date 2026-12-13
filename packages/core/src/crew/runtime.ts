@@ -1,4 +1,6 @@
 import { Agent } from "../agent/agent.js";
+import { createReportArtifactTool } from "../artifacts/tool.js";
+import type { Artifact } from "../artifacts/types.js";
 import type { HarnessConfig } from "../config.js";
 import { HarnessError } from "../errors.js";
 import { PermissionEngine } from "../permissions/engine.js";
@@ -31,6 +33,9 @@ export interface CrewRuntimeOptions {
   config: HarnessConfig;
   provider: Provider;
   maxCrewDepth?: number;
+  now?: () => Date;
+  askTtlSeconds?: number;
+  ownerLeaseSeconds?: number;
 }
 
 export interface CrewSpawnInput {
@@ -45,14 +50,18 @@ export interface CrewRunResult {
   failed: boolean;
 }
 
+type Settlement = "answered" | "rejected" | "escalated" | "expired";
+
 interface CrewRecord {
   threadId: string;
   parentSession?: Session;
   asks: CrewAsk[];
-  settled: Map<string, "answered" | "rejected" | "escalated">;
+  settled: Map<string, Settlement>;
   owner: CrewOwnerState;
+  leaseUntil?: string;
   failed: boolean;
   report?: CrewReport;
+  artifacts: Artifact[];
 }
 
 interface Deferred<T> {
@@ -61,14 +70,19 @@ interface Deferred<T> {
 }
 
 const DEFAULT_MAX_CREW_DEPTH = 1;
+const DEFAULT_ASK_TTL_SECONDS = 30 * 60;
+const DEFAULT_OWNER_LEASE_SECONDS = 60 * 60;
 
 export class CrewRuntime {
   readonly runtime: ThreadRuntime;
   readonly maxCrewDepth: number;
+  readonly askTtlSeconds: number;
+  readonly ownerLeaseSeconds: number;
   private readonly config: HarnessConfig;
   private readonly provider: Provider;
   private readonly sessions: SessionStore;
   private readonly records = new Map<string, CrewRecord>();
+  private readonly now: () => Date;
 
   constructor(options: CrewRuntimeOptions) {
     this.runtime = options.runtime;
@@ -76,6 +90,9 @@ export class CrewRuntime {
     this.provider = options.provider;
     this.sessions = new SessionStore(options.config.sessionDir);
     this.maxCrewDepth = normalizeDepth(options.maxCrewDepth ?? DEFAULT_MAX_CREW_DEPTH);
+    this.now = options.now ?? (() => new Date());
+    this.askTtlSeconds = positive(options.askTtlSeconds ?? DEFAULT_ASK_TTL_SECONDS, "ask ttl");
+    this.ownerLeaseSeconds = positive(options.ownerLeaseSeconds ?? DEFAULT_OWNER_LEASE_SECONDS, "owner lease");
   }
 
   /** Depth 0 is the captain; a crew thread runs at depth 1 and may not spawn another crew. */
@@ -89,13 +106,17 @@ export class CrewRuntime {
     }
     const task = validateTask(input.task);
     const threadId = newThreadId();
+    const owner = claimOwnership({ unitId: threadId }, `crew:${threadId}`);
+    const leaseUntil = this.leaseFromNow();
     const record: CrewRecord = {
       threadId,
       ...(input.parentSession ? { parentSession: input.parentSession } : {}),
       asks: [],
       settled: new Map(),
-      owner: claimOwnership({ unitId: threadId }, defaultOwner(threadId)),
+      owner,
+      leaseUntil,
       failed: false,
+      artifacts: [],
     };
     this.records.set(threadId, record);
 
@@ -109,7 +130,7 @@ export class CrewRuntime {
         return outcome.report.conclusion;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const report = failureReport(message, record.asks);
+        const report = failureReport(message, record.asks, record.artifacts);
         record.report = report;
         record.failed = true;
         done.resolve(report);
@@ -130,7 +151,8 @@ export class CrewRuntime {
       doneCriteria: task.done_criteria,
       ...(task.scope_out.length > 0 ? { scopeOut: task.scope_out } : {}),
       depth,
-      owner: record.owner.owner,
+      ...(record.owner.owner ? { owner: record.owner.owner } : {}),
+      ...(leaseUntil ? { ownerLeaseUntil: leaseUntil } : {}),
     });
 
     const report = await done.promise;
@@ -147,11 +169,11 @@ export class CrewRuntime {
     return this.records.get(threadId)?.report;
   }
 
-  ownerFor(threadId: string): string | undefined {
-    return this.records.get(threadId)?.owner.owner;
+  artifactsFor(threadId: string): Artifact[] {
+    return this.records.get(threadId)?.artifacts ?? [];
   }
 
-  /** Rebuild asks, settlements and owners from a parent session log. */
+  /** Rebuild asks, settlements, owners and leases from a parent session log. */
   recover(parentSession: Session): { threads: number; pendingAsks: number } {
     let threads = 0;
     for (const event of parentSession.events) {
@@ -159,6 +181,7 @@ export class CrewRuntime {
         case "crew_spawned": {
           const record = this.ensureRecord(event.threadId, parentSession);
           record.owner = { unitId: event.threadId, owner: event.owner ?? defaultOwner(event.threadId) };
+          record.leaseUntil = event.ownerLeaseUntil ?? this.leaseFromNow();
           threads += 1;
           break;
         }
@@ -166,6 +189,9 @@ export class CrewRuntime {
           const record = this.ensureRecord(event.threadId, parentSession);
           record.report = event.report;
           record.failed = event.failed === true;
+          for (const artifact of event.report.artifacts) {
+            if (!record.artifacts.some((item) => item.path === artifact.path)) record.artifacts.push(artifact);
+          }
           for (const ask of event.report.asks) {
             if (!record.asks.some((item) => item.title === ask.title)) record.asks.push(ask);
           }
@@ -173,25 +199,45 @@ export class CrewRuntime {
         }
         case "crew_decision":
         case "crew_ask_rejected":
-        case "crew_ask_escalated": {
+        case "crew_ask_escalated":
+        case "crew_ask_expired": {
           const record = this.ensureRecord(event.threadId, parentSession);
           record.settled.set(
             event.askTitle,
-            event.type === "crew_decision" ? "answered" : event.type === "crew_ask_rejected" ? "rejected" : "escalated",
+            event.type === "crew_decision"
+              ? "answered"
+              : event.type === "crew_ask_rejected"
+                ? "rejected"
+                : event.type === "crew_ask_expired"
+                  ? "expired"
+                  : "escalated",
           );
           break;
         }
         case "crew_owner_changed": {
           const record = this.ensureRecord(event.threadId, parentSession);
           record.owner = { unitId: event.threadId, owner: event.to };
+          record.leaseUntil = event.leaseUntil ?? this.leaseFromNow();
+          break;
+        }
+        case "crew_owner_renewed": {
+          const record = this.ensureRecord(event.threadId, parentSession);
+          record.owner = { unitId: event.threadId, owner: event.owner };
+          record.leaseUntil = event.leaseUntil;
+          break;
+        }
+        case "crew_owner_released": {
+          const record = this.ensureRecord(event.threadId, parentSession);
+          record.owner = { unitId: event.threadId };
+          record.leaseUntil = undefined;
           break;
         }
         default:
           break;
       }
     }
-    const pendingAsks = [...this.records.values()].reduce(
-      (total, record) => total + this.pendingAsks(record.threadId).length,
+    const pendingAsks = [...this.records.keys()].reduce(
+      (total, threadId) => total + this.pendingAsks(threadId).length,
       0,
     );
     return { threads, pendingAsks };
@@ -199,7 +245,14 @@ export class CrewRuntime {
 
   pendingAsks(threadId: string): CrewAsk[] {
     const record = this.require(threadId);
+    this.sweepAsks(record);
     return record.asks.filter((ask) => !record.settled.has(ask.title));
+  }
+
+  expiredAsks(threadId: string): CrewAsk[] {
+    const record = this.require(threadId);
+    this.sweepAsks(record);
+    return record.asks.filter((ask) => record.settled.get(ask.title) === "expired");
   }
 
   answerAsk(
@@ -229,10 +282,7 @@ export class CrewRuntime {
     return event;
   }
 
-  rejectAsk(
-    threadId: string,
-    input: { askTitle: string; reason: string; by: "parent" | "user" },
-  ): void {
+  rejectAsk(threadId: string, input: { askTitle: string; reason: string; by: "parent" | "user" }): void {
     const record = this.require(threadId);
     this.requireOpenAsk(record, input.askTitle);
     if (input.reason.trim() === "") {
@@ -248,10 +298,7 @@ export class CrewRuntime {
     record.settled.set(input.askTitle, "rejected");
   }
 
-  escalateAsk(
-    threadId: string,
-    input: { askTitle: string; reason: string; by: "parent" | "user" },
-  ): void {
+  escalateAsk(threadId: string, input: { askTitle: string; reason: string; by: "parent" | "user" }): void {
     const record = this.require(threadId);
     this.requireOpenAsk(record, input.askTitle);
     if (input.reason.trim() === "") {
@@ -267,22 +314,32 @@ export class CrewRuntime {
     record.settled.set(input.askTitle, "escalated");
   }
 
-  /** Throws while any ask is neither answered nor explicitly rejected. */
+  /** Throws while an ask is still open and unexpired; expired asks are reported, not blocking. */
   assertAsksSettled(threadId: string): void {
     const pending = this.pendingAsks(threadId);
     if (pending.length > 0) {
       throw new HarnessError(
-        `unresolved asks: ${pending.map((ask) => ask.title).join("; ")}; answer or reject each explicitly`,
+        `unresolved asks: ${pending.map((ask) => ask.title).join("; ")}; answer, reject or escalate each explicitly`,
         "crew_ask_unresolved",
       );
     }
   }
 
+  ownerFor(threadId: string): string | undefined {
+    return this.records.get(threadId)?.owner.owner;
+  }
+
+  leaseUntilFor(threadId: string): string | undefined {
+    return this.records.get(threadId)?.leaseUntil;
+  }
+
   claimOwner(threadId: string, claimant: string): CrewOwnerState {
     const record = this.require(threadId);
+    this.sweepOwner(record);
     const previous = record.owner.owner;
     const next = claimOwnership(record.owner, claimant);
     if (next !== record.owner) {
+      record.leaseUntil = this.leaseFromNow();
       this.appendParent(record, {
         type: "crew_owner_changed",
         threadId,
@@ -290,6 +347,7 @@ export class CrewRuntime {
         to: claimant,
         by: claimant,
         reason: "claimed",
+        ...(record.leaseUntil ? { leaseUntil: record.leaseUntil } : {}),
       });
       record.owner = next;
     }
@@ -298,7 +356,9 @@ export class CrewRuntime {
 
   transferOwner(threadId: string, from: string, to: string): CrewOwnerState {
     const record = this.require(threadId);
+    this.sweepOwner(record);
     const next = transferOwnership({ state: record.owner, from, to });
+    record.leaseUntil = this.leaseFromNow();
     this.appendParent(record, {
       type: "crew_owner_changed",
       threadId,
@@ -306,8 +366,28 @@ export class CrewRuntime {
       to,
       by: from,
       reason: "transferred",
+      ...(record.leaseUntil ? { leaseUntil: record.leaseUntil } : {}),
     });
     record.owner = next;
+    return record.owner;
+  }
+
+  renewOwner(threadId: string, claimant: string): CrewOwnerState {
+    const record = this.require(threadId);
+    this.sweepOwner(record);
+    if (record.owner.owner !== claimant) {
+      throw new HarnessError(
+        `unit ${threadId} is owned by "${record.owner.owner ?? "(none)"}", not "${claimant}"`,
+        "crew_owner_conflict",
+      );
+    }
+    record.leaseUntil = this.leaseFromNow();
+    this.appendParent(record, {
+      type: "crew_owner_renewed",
+      threadId,
+      owner: claimant,
+      leaseUntil: record.leaseUntil,
+    });
     return record.owner;
   }
 
@@ -333,7 +413,8 @@ export class CrewRuntime {
     const pool = new SubagentPool({ config, provider: this.provider, sessionStore: this.sessions });
     tools.register(createSpawnSubagentTool({ pool, parentSession: session, depth: 0 }));
     tools.register(createSpawnCrewThreadTool({ crew: this, parentSession: session, crewDepth: 1 }));
-    tools.register(createRaiseAskTool((ask) => record.asks.push(ask)));
+    tools.register(createReportArtifactTool((artifact) => record.artifacts.push(artifact)));
+    tools.register(createRaiseAskTool((ask) => record.asks.push(this.withExpiry(ask))));
     const permissions = new PermissionEngine({
       policy: createSafetyPolicy({ mode: config.safety.mode }),
     });
@@ -348,20 +429,57 @@ export class CrewRuntime {
     const result = await agent.runTurn(renderCrewBrief(task), { ...(signal ? { signal } : {}) });
     if (result.reason !== "completed") {
       return {
-        report: failureReport(result.reason, record.asks, result.usage),
+        report: failureReport(result.reason, record.asks, record.artifacts, result.usage),
         failed: true,
       };
     }
     return {
       report: {
         conclusion: result.text.trim() === "" ? "(crew produced no text)" : result.text.trim(),
-        artifacts: [],
+        artifacts: record.artifacts,
         needs_parent: [],
         cost: usageCost(result.usage),
         asks: record.asks,
       },
       failed: false,
     };
+  }
+
+  private withExpiry(ask: CrewAsk): CrewAsk {
+    if (ask.expiresAt) return ask;
+    return { ...ask, expiresAt: new Date(this.now().getTime() + this.askTtlSeconds * 1000).toISOString() };
+  }
+
+  private sweepAsks(record: CrewRecord): void {
+    const now = this.now().getTime();
+    for (const ask of record.asks) {
+      if (record.settled.has(ask.title) || !ask.expiresAt) continue;
+      if (Date.parse(ask.expiresAt) > now) continue;
+      this.appendParent(record, {
+        type: "crew_ask_expired",
+        threadId: record.threadId,
+        askTitle: ask.title,
+        expiresAt: ask.expiresAt,
+      });
+      record.settled.set(ask.title, "expired");
+    }
+  }
+
+  private sweepOwner(record: CrewRecord): void {
+    if (!record.owner.owner || !record.leaseUntil) return;
+    if (Date.parse(record.leaseUntil) > this.now().getTime()) return;
+    this.appendParent(record, {
+      type: "crew_owner_released",
+      threadId: record.threadId,
+      from: record.owner.owner,
+      reason: "lease expired",
+    });
+    record.owner = { unitId: record.threadId };
+    record.leaseUntil = undefined;
+  }
+
+  private leaseFromNow(): string {
+    return new Date(this.now().getTime() + this.ownerLeaseSeconds * 1000).toISOString();
   }
 
   private ensureRecord(threadId: string, parentSession: Session): CrewRecord {
@@ -377,6 +495,7 @@ export class CrewRuntime {
       settled: new Map(),
       owner: { unitId: threadId, owner: defaultOwner(threadId) },
       failed: false,
+      artifacts: [],
     };
     this.records.set(threadId, record);
     return record;
@@ -391,7 +510,11 @@ export class CrewRuntime {
   private requireOpenAsk(record: CrewRecord, askTitle: string): void {
     const ask = record.asks.find((item) => item.title === askTitle);
     if (!ask) throw new HarnessError(`unknown ask: ${askTitle}`, "crew_unknown_ask");
-    if (record.settled.has(askTitle)) {
+    const settlement = record.settled.get(askTitle);
+    if (settlement === "expired") {
+      throw new HarnessError(`ask expired: ${askTitle}`, "crew_ask_expired");
+    }
+    if (settlement) {
       throw new HarnessError(`ask already settled: ${askTitle}`, "crew_ask_settled");
     }
   }
@@ -423,12 +546,13 @@ function toThreadTask(task: CrewTask): Task {
 function failureReport(
   reason: string,
   asks: CrewAsk[],
+  artifacts: Artifact[],
   usage?: Usage,
 ): CrewReport {
   const detail = reason.trim() === "" ? "unknown error" : reason;
   return {
     conclusion: `crew thread failed: ${detail}`,
-    artifacts: [],
+    artifacts,
     needs_parent: [detail],
     cost: usageCost(usage),
     asks,
@@ -447,6 +571,13 @@ function normalizeDepth(value: number): number {
     throw new HarnessError(`invalid crew depth: ${value}`, "crew_options");
   }
   return value;
+}
+
+function positive(value: number, label: string): number {
+  if (!Number.isFinite(value) || value < 1) {
+    throw new HarnessError(`invalid crew ${label}: ${value}`, "crew_options");
+  }
+  return Math.floor(value);
 }
 
 function deferred<T>(): Deferred<T> {

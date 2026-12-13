@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { artifactSchema } from "../artifacts/types.js";
 
 export const CREW_PROTOCOL_VERSION = 1 as const;
 
@@ -34,13 +35,14 @@ export const crewAskSchema = z.object({
   context: z.string().trim().min(1),
   options: z.array(crewAskOptionSchema).min(1).max(4),
   recommended: z.number().int().min(0).optional(),
+  expiresAt: z.string().datetime().optional(),
 });
 
 export type CrewAsk = z.infer<typeof crewAskSchema>;
 
 export const crewReportSchema = z.object({
   conclusion: z.string().trim().min(1),
-  artifacts: z.array(z.string().trim().min(1)),
+  artifacts: z.array(artifactSchema),
   needs_parent: z.array(z.string().trim().min(1)),
   cost: crewCostSchema,
   asks: z.array(crewAskSchema).default([]),

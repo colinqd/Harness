@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { artifactSchema } from "../artifacts/types.js";
 
 export const subagentCostSchema = z.object({
   inputTokens: z.number().int().min(0).default(0),
@@ -23,7 +24,7 @@ export type SpawnSubagentArgs = z.infer<typeof spawnSubagentInputSchema>;
 
 export const subagentReportSchema = z.object({
   conclusion: z.string().min(1),
-  artifacts: z.array(z.string()).default([]),
+  artifacts: z.array(artifactSchema).default([]),
   needs_parent: z.array(z.string()).default([]),
   cost: subagentCostSchema.default({ inputTokens: 0, outputTokens: 0 }),
 });

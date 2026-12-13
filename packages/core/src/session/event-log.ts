@@ -55,6 +55,7 @@ export interface CrewSpawnedEvent extends SessionEventBase {
   scopeOut?: string[];
   depth: number;
   owner?: string;
+  ownerLeaseUntil?: string;
 }
 
 export interface CrewReportEvent extends SessionEventBase {
@@ -116,6 +117,28 @@ export interface CrewOwnerChangedEvent extends SessionEventBase {
   to: string;
   by?: string;
   reason?: string;
+  leaseUntil?: string;
+}
+
+export interface CrewOwnerRenewedEvent extends SessionEventBase {
+  type: "crew_owner_renewed";
+  threadId: string;
+  owner: string;
+  leaseUntil: string;
+}
+
+export interface CrewOwnerReleasedEvent extends SessionEventBase {
+  type: "crew_owner_released";
+  threadId: string;
+  from: string;
+  reason: string;
+}
+
+export interface CrewAskExpiredEvent extends SessionEventBase {
+  type: "crew_ask_expired";
+  threadId: string;
+  askTitle: string;
+  expiresAt: string;
 }
 
 export interface CrewAskEscalatedEvent extends SessionEventBase {
@@ -197,6 +220,9 @@ export type SessionEvent =
   | CrewAskRejectedEvent
   | CrewAskEscalatedEvent
   | CrewOwnerChangedEvent
+  | CrewOwnerRenewedEvent
+  | CrewOwnerReleasedEvent
+  | CrewAskExpiredEvent
   | InstructionLoadedEvent
   | GateMergedEvent
   | GateApprovedEvent
@@ -241,6 +267,9 @@ export function parseSessionLine(line: string): SessionEvent | undefined {
     case "crew_ask_rejected":
     case "crew_ask_escalated":
     case "crew_owner_changed":
+    case "crew_owner_renewed":
+    case "crew_owner_released":
+    case "crew_ask_expired":
     case "instruction_loaded":
     case "gate_merged":
     case "gate_approved":

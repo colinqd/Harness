@@ -1,3 +1,5 @@
+import { createReportArtifactTool } from "../artifacts/tool.js";
+import type { Artifact } from "../artifacts/types.js";
 import { HarnessError } from "../errors.js";
 import { Agent } from "../agent/agent.js";
 import type { HarnessConfig } from "../config.js";
@@ -155,8 +157,10 @@ export class SubagentPool {
     let report: SubagentReport;
     let failed = false;
     let error: string | undefined;
+    const artifacts: Artifact[] = [];
     try {
       const tools = createDefaultRegistry({ maxOutputChars: this.config.toolOutputLimit });
+      tools.register(createReportArtifactTool((artifact) => artifacts.push(artifact)));
       tools.register(
         createSpawnSubagentTool({
           pool: this,
@@ -185,19 +189,19 @@ export class SubagentPool {
       if (result.reason === "completed") {
         report = {
           conclusion: result.text.trim() === "" ? "(subagent produced no text)" : result.text.trim(),
-          artifacts: [],
+          artifacts,
           needs_parent: [],
           cost: usageCost(result.usage),
         };
       } else {
         failed = true;
         error = result.reason;
-        report = failureReport(result.reason, args.max_steps, result.usage);
+        report = failureReport(result.reason, args.max_steps, result.usage, artifacts);
       }
     } catch (caught) {
       failed = true;
       error = caught instanceof Error ? caught.message : String(caught);
-      report = failureReport(error, args.max_steps, childSession.usage());
+      report = failureReport(error, args.max_steps, childSession.usage(), artifacts);
     }
 
     options.onReport?.({ ...info, report, failed, ...(error ? { error } : {}) });
@@ -222,11 +226,11 @@ function parseSpawnInput(input: SpawnSubagentInput): SpawnSubagentArgs {
   }
 }
 
-function failureReport(reason: string, maxSteps: number, usage: Usage): SubagentReport {
+function failureReport(reason: string, maxSteps: number, usage: Usage, artifacts: Artifact[]): SubagentReport {
   const detail = reason === "max_steps" ? `max_steps (${maxSteps})` : reason;
   return {
     conclusion: `subagent failed: ${detail}`,
-    artifacts: [],
+    artifacts,
     needs_parent: [detail],
     cost: usageCost(usage),
   };

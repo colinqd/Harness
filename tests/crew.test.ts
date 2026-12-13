@@ -93,7 +93,7 @@ describe("crew report", () => {
   it("requires conclusion, artifacts, needs_parent and cost", () => {
     const valid = {
       conclusion: "子代理已完成",
-      artifacts: ["packages/core/src/crew/types.ts"],
+      artifacts: [{ path: "packages/core/src/crew/types.ts", kind: "source", bytes: 2048 }],
       needs_parent: [],
       cost: { inputTokens: 120, outputTokens: 40 },
     };

@@ -117,6 +117,8 @@ tools.register(createSpawnSubagentTool({ pool, parentSession: session, depth: 0 
 
 `SubagentPool` 自己会在每个子代理 registry 里注册同一工具并把 `depth + 1` 传下去，所以孙/曾孙的 spawn 仍受同一个深度上限约束。
 
+子代理还可以调 `report_artifact` 上报产物：`Report.artifacts` 变成 `[{ path, kind, bytes }]`，路径经 realpath 校验必须留在 workspace 内；父用 `readArtifact(workspace, artifact)` 按需读取。
+
 与 thread 的区别：
 
 | 维度 | L2 subagent | thread runtime |
