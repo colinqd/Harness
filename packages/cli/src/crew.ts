@@ -3,7 +3,7 @@ import { setupProvider } from "./runtime.js";
 
 export const CREW_USAGE = [
   "crew commands:",
-  '  harness crew new "<task>" [--cwd <dir>]   run one crew thread and print its Report',
+  '  harness crew new "<task>" [--cwd <dir>] [--workspace <dir>]   run one crew thread',
   "",
 ].join("\n");
 
@@ -25,6 +25,7 @@ export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {})
 
   let cwd: string | undefined;
   let model: string | undefined;
+  let workspace: string | undefined;
   const words: string[] = [];
   for (let index = 0; index < rest.length; index += 1) {
     const token = rest[index]!;
@@ -38,6 +39,11 @@ export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {})
       index += 1;
     } else if (token.startsWith("--model=")) {
       model = token.slice("--model=".length);
+    } else if (token === "--workspace") {
+      workspace = rest[index + 1];
+      index += 1;
+    } else if (token.startsWith("--workspace=")) {
+      workspace = token.slice("--workspace=".length);
     } else {
       words.push(token);
     }
@@ -64,7 +70,13 @@ export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {})
     goal,
     done_criteria: ["`harness crew new` 输出包含 Report 结论"],
   };
-  const result = await crew.spawn({ task });
+  const result = await crew.spawn({ task, ...(workspace ? { workspace } : {}) });
+  const spawned = runtime.getThread(result.threadId);
+  if (!workspace && spawned.workspaceKind === "directory") {
+    process.stderr.write(
+      `[harness] 当前目录不是 git 仓库，线程工作区为空：${spawned.workspace}（用 --workspace <dir> 指定目录）\n`,
+    );
+  }
 
   const report = result.report;
   process.stdout.write(

@@ -156,9 +156,10 @@ interface Ask {
 ## 7. 工作区与隔离
 
 - 默认每条线程目录 `<workspace>/.harness/threads/<id>/`，其中 `events.jsonl` 是日志，`workspace/` 是独立工作区。
-- 父线程 spawn 子线程且未指定 workspace 时，先在默认 `workspace/` 尝试 `git worktree add -b thread-<id>`；失败（不是 git 仓库、git 不可用、分支冲突）则退化为独立目录。
-- 退化会写进线程头 `workspaceKind:"directory"`，并在 Report 的 `notes` 里写明路径与原因；不允许静默共享父目录。
-- 指定 `workspace` 时直接使用该路径（`workspaceKind` 默认 `worktree`），便于外部 worktree / 子目录。
+- **默认给一个 worktree**：当前目录在 git 仓库内时，用 `git worktree add -b harness/<id> <path> HEAD` 从当前 HEAD 拉一个分支，线程因此能看到仓库内容。为什么这是默认：真模型跑「读 README 总结一句」时，空目录只能得到「这里没有仓库」，等于白跑。
+- 不在仓库内（或 git 不可用、分支冲突）时退化为空目录，线程头写 `workspaceKind:"directory"`，CLI 打印「当前目录不是 git 仓库，线程工作区为空：<path>（用 --workspace <dir> 指定目录）」。不允许静默共享父目录，也不允许假装有仓库。
+- `--workspace <dir>` 显式指定目录（`workspaceKind:"directory"`，该目录不会被 `thread rm` 删除）。
+- `harness thread rm <id>`：删记录 + `git worktree remove --force` + 删 `harness/<id>` 分支；git 拒绝时只删记录，并把残留路径打印成 `leftover <path>`。跑着的线程必须先 cancel。
 - 父日志只保留 `child_spawned` 与 `child_completed/child_failed` 摘要，不复制子过程事件。
 
 ## 8. 调度与并发
@@ -226,7 +227,8 @@ runtime.listThreads();         // 状态 + 成本 + 事件日志路径
 ## 11. CLI
 
 ```bash
-harness thread new "summarize the repo"   # 创建并运行，打印 id/status/workspace/log/report
+harness thread new "summarize the repo"   # 创建并运行（默认 worktree），打印 id/status/workspace/log/report
+harness thread rm <id>                    # 删记录并清理 worktree/分支
 harness thread send <id> "continue"       # 发消息；waiting 线程会被唤醒
 harness threads                           # 列出 id/status/成本/标题
 harness thread logs <id>                  # 打印 JSONL 事件日志

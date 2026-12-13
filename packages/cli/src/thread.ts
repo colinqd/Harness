@@ -22,6 +22,11 @@ export const THREAD_USAGE = [
   "  harness threads                  list threads, status and cost",
   "  harness thread logs <id>         print the thread JSONL event log",
   "  harness thread cancel <id>       abort a running or queued thread",
+  "  harness thread rm <id>           delete the thread record and its workspace",
+  "",
+  "  A new thread worktrees the current git checkout (branch harness/<id>) so it",
+  "  sees the repository; outside a repo the workspace stays empty. --workspace",
+  "  <dir> points the thread at an existing directory instead.",
   "",
 ].join("\n");
 
@@ -71,8 +76,14 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
         title: goal,
         task,
         model: setup.model,
+        ...(flags.workspace ? { workspace: flags.workspace } : {}),
         runner: providerRunner(setup.provider, setup.config),
       });
+      if (!flags.workspace && thread.workspaceKind === "directory") {
+        process.stderr.write(
+          `[harness] 当前目录不是 git 仓库，线程工作区为空：${thread.workspace}（用 --workspace <dir> 指定目录）\n`,
+        );
+      }
       await runtime.whenIdle();
       const status = runtime.getStatus(thread.id);
       const report = runtime.reportFor(thread.id);
@@ -112,6 +123,24 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
       process.stdout.write(readFileSync(thread.path, "utf8"));
       return 0;
     }
+    case "rm":
+    case "remove": {
+      const id = flags.words[0];
+      if (!id) {
+        process.stderr.write("error: thread rm requires <id>\n");
+        return 2;
+      }
+      const removal = runtime.remove(id);
+      process.stdout.write(
+        [
+          `thread   ${removal.id} removed`,
+          `workspace ${removal.workspace} (${removal.workspaceKind})`,
+          ...(removal.leftover ? [`leftover ${removal.leftover} (git refused to remove it; delete it manually)`] : []),
+          "",
+        ].join("\n"),
+      );
+      return 0;
+    }
     case "cancel": {
       const id = flags.words[0];
       if (!id) {
@@ -148,6 +177,7 @@ interface ThreadFlags {
   words: string[];
   model?: string;
   cwd?: string;
+  workspace?: string;
   error?: string;
 }
 
@@ -164,6 +194,10 @@ function parseThreadFlags(argv: string[]): ThreadFlags {
       const value = take();
       if (!value) flags.error = "--cwd requires a path";
       else flags.cwd = value;
+    } else if (token === "--workspace" || token.startsWith("--workspace=")) {
+      const value = take();
+      if (!value) flags.error = "--workspace requires a path";
+      else flags.workspace = value;
     } else if (token.startsWith("-")) {
       flags.error = `unknown option: ${token}`;
     } else {

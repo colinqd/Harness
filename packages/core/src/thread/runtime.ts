@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { HarnessError } from "../errors.js";
@@ -36,6 +36,14 @@ export interface CreateThreadInput {
   id?: string;
 }
 
+export interface ThreadRemoval {
+  id: string;
+  workspace: string;
+  workspaceKind: ThreadWorkspaceKind;
+  /** Set when the workspace could not be deleted and is still on disk. */
+  leftover?: string;
+}
+
 export interface ThreadStatusView extends ThreadInfo {
   messages: ThreadMessage[];
   queued: boolean;
@@ -47,6 +55,8 @@ export interface ThreadRuntimeOptions {
   threadRoot?: string;
   maxConcurrent?: number;
   now?: () => Date;
+  /** Git checkout new thread workspaces are branched from; detected from workspaceRoot by default. */
+  repoRoot?: string | null;
 }
 
 export type AskDecision = { answer: string } | { escalate: true };
@@ -75,6 +85,7 @@ export class ThreadRuntime {
   readonly threadRoot: string;
   private readonly workspaceRoot: string;
   private readonly now: () => Date;
+  private readonly repoRoot?: string;
   private maxConcurrent: number;
   private readonly queue: ThreadJob[] = [];
   private readonly active = new Map<string, ActiveRun>();
@@ -85,6 +96,13 @@ export class ThreadRuntime {
     this.store = new ThreadStore(this.threadRoot, { pricing: loadPricing(this.workspaceRoot) });
     this.maxConcurrent = normalizeConcurrency(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT);
     this.now = options.now ?? (() => new Date());
+    const detected = options.repoRoot === undefined ? detectRepoRoot(this.workspaceRoot) : options.repoRoot;
+    if (detected) this.repoRoot = detected;
+  }
+
+  /** The checkout new thread workspaces branch from, when the workspace is a git repo. */
+  get gitRoot(): string | undefined {
+    return this.repoRoot;
   }
 
   get activeCount(): number {
@@ -248,6 +266,55 @@ export class ThreadRuntime {
     return this.getStatus(threadId);
   }
 
+  /**
+   * Deletes a thread record and its workspace. A worktree we created is removed
+   * with `git worktree remove` (and its branch); a directory is deleted only when
+   * it is ours. When git refuses, the record still goes away and the path is
+   * reported as leftover so nobody assumes the tree is gone.
+   */
+  remove(threadId: string): ThreadRemoval {
+    const thread = this.store.open(threadId);
+    if (this.active.has(threadId)) {
+      throw new HarnessError("cannot remove a running thread; cancel it first", "thread_running");
+    }
+    const queued = this.queue.findIndex((job) => job.threadId === threadId);
+    if (queued >= 0) this.queue.splice(queued, 1);
+
+    const header = thread.startEvent()!;
+    const workspace = header.workspace;
+    let leftover: string | undefined;
+
+    if (header.workspaceKind === "worktree") {
+      const base = this.repoRoot ?? detectRepoRoot(workspace);
+      const removed = base
+        ? spawnSync("git", ["worktree", "remove", "--force", workspace], this.gitOptions(base))
+        : undefined;
+      if (!removed || removed.status !== 0) {
+        if (existsSync(workspace)) leftover = workspace;
+      } else if (base) {
+        spawnSync("git", ["branch", "-D", `harness/${threadId}`], this.gitOptions(base));
+      }
+    } else if (existsSync(workspace)) {
+      if (resolve(workspace) === resolve(join(this.threadRoot, threadId, "workspace"))) {
+        rmSync(workspace, { recursive: true, force: true });
+      } else {
+        leftover = workspace;
+      }
+    }
+
+    rmSync(join(this.threadRoot, threadId), { recursive: true, force: true });
+    return {
+      id: threadId,
+      workspace,
+      workspaceKind: header.workspaceKind,
+      ...(leftover ? { leftover } : {}),
+    };
+  }
+
+  private gitOptions(cwd: string): { cwd: string; encoding: "utf8"; timeout: number; windowsHide: boolean } {
+    return { cwd, encoding: "utf8", timeout: 15_000, windowsHide: true };
+  }
+
   ask(threadId: string, input: AskInput): { threadId: string; askId: string } {
     const thread = this.store.open(threadId);
     this.assertNotArchived(thread);
@@ -368,14 +435,21 @@ export class ThreadRuntime {
     try {
       const result = await job.runner(thread, thread.task(), controller.signal);
       if (controller.signal.aborted) return;
-      this.complete(thread.id, result);
+      this.recordCompletion(thread.id, () => this.complete(thread.id, result));
     } catch (error) {
       if (controller.signal.aborted) return;
-      this.fail(thread.id, error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      this.recordCompletion(thread.id, () => this.fail(thread.id, message));
     } finally {
       this.active.delete(thread.id);
       this.pump();
     }
+  }
+
+  /** A thread deleted while its run was in flight must not crash the job. */
+  private recordCompletion(threadId: string, write: () => void): void {
+    if (!existsSync(this.store.pathFor(threadId))) return;
+    write();
   }
 
   private notifyParent(thread: Thread, outcome: ChildOutcome): void {
@@ -403,17 +477,21 @@ export class ThreadRuntime {
     if (input.workspace) {
       const path = resolve(input.workspace);
       mkdirSync(path, { recursive: true });
-      return { path, kind: input.workspaceKind ?? "worktree" };
+      return { path, kind: input.workspaceKind ?? "directory" };
     }
 
     const path = join(this.threadRoot, id, "workspace");
     mkdirSync(dirname(path), { recursive: true });
 
-    if (parent) {
-      const branch = `thread-${id}`;
+    // Default: branch a worktree off the current checkout so the thread sees the
+    // repository. A parent thread that already runs in a worktree keeps that
+    // worktree's tree, which is the same repository.
+    const base = this.repoRoot ?? (parent ? detectRepoRoot(parent.workspace) : undefined);
+    if (base) {
+      const branch = `harness/${id}`;
       try {
-        const result = spawnSync("git", ["worktree", "add", "-b", branch, path], {
-          cwd: parent.workspace,
+        const result = spawnSync("git", ["worktree", "add", "-b", branch, path, "HEAD"], {
+          cwd: base,
           encoding: "utf8",
           timeout: 15_000,
           windowsHide: true,
@@ -488,4 +566,22 @@ function withWorkspaceNote(kind: ThreadWorkspaceKind, workspace: string, report:
   const note = `workspace fallback: git worktree unavailable; using independent directory ${workspace}`;
   if (report.notes.includes(note)) return report;
   return { ...report, notes: [...report.notes, note] };
+}
+
+/** `git rev-parse --show-toplevel` for a directory, or undefined when it is not a checkout. */
+export function detectRepoRoot(directory: string): string | undefined {
+  if (!existsSync(directory)) return undefined;
+  try {
+    const result = spawnSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd: directory,
+      encoding: "utf8",
+      timeout: 15_000,
+      windowsHide: true,
+    });
+    if (result.status !== 0) return undefined;
+    const root = result.stdout.trim();
+    return root === "" ? undefined : resolve(root);
+  } catch {
+    return undefined;
+  }
 }
