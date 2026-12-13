@@ -59,31 +59,37 @@ async function main(): Promise<number> {
     sessionDir: join(dir, ".harness", "sessions"),
     safety: { mode: "permissive" },
   });
-  const resolved = await resolveModel({
-    ...(process.env.MODEL ? { envModel: process.env.MODEL } : {}),
-    ...(config.apiKey ? { apiKey: config.apiKey } : {}),
-    baseUrl: config.baseUrl,
-  });
-  const provider = config.apiKey
-    ? new OpenAIProvider({ baseUrl: config.baseUrl, apiKey: config.apiKey, model: resolved.model })
-    : new MockProvider({
-        turns: [spawnCall(), text("subagent: README describes one module"), text("crew: one module, safe to merge")],
-      });
-  console.log(
-    provider.id === "openai"
-      ? `provider: openai (${provider.model}, ${resolved.source})`
-      : "provider: mock (no OPENAI_API_KEY; local mock mode)",
-  );
+  const forceMock = process.env.HARNESS_FORCE_MOCK === "1";
+  let provider: MockProvider | OpenAIProvider;
+  let providerLine: string;
+  if (!forceMock && config.apiKey) {
+    const resolved = await resolveModel({
+      ...(process.env.MODEL ? { envModel: process.env.MODEL } : {}),
+      apiKey: config.apiKey,
+      baseUrl: config.baseUrl,
+    });
+    provider = new OpenAIProvider({ baseUrl: config.baseUrl, apiKey: config.apiKey, model: resolved.model });
+    providerLine = `provider: openai (${resolved.model}, ${resolved.source})`;
+  } else {
+    provider = new MockProvider({
+      turns: [spawnCall(), text("subagent: README describes one module"), text("crew: one module, safe to merge")],
+    });
+    providerLine = forceMock
+      ? "provider: mock (HARNESS_FORCE_MOCK=1)"
+      : "provider: mock (no OPENAI_API_KEY; local mock mode)";
+  }
+  console.log(providerLine);
   const runtime = new ThreadRuntime({ workspaceRoot: dir });
   const crew = new CrewRuntime({ runtime, config, provider });
 
   const result = await crew.spawn({
     task: {
-      goal: "summarize the repo structure",
+      goal: "read README.md and package.json, then summarize this repository in one sentence",
       done_criteria: ["`harness demo` 输出包含 Report 结论"],
       scope_out: ["不修改业务代码"],
-      context_files: ["README.md"],
+      context_files: ["README.md", "package.json"],
     },
+    workspace: dir,
   });
   console.log(`[1/5] crew thread ${result.threadId} created and finished`);
 

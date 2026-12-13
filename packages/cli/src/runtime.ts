@@ -18,6 +18,9 @@ export interface ProviderBundle {
 }
 
 export function createProvider(config: HarnessConfig): ProviderBundle {
+  if (process.env.HARNESS_FORCE_MOCK === "1") {
+    return { provider: new MockProvider() };
+  }
   if (config.provider === "openai") {
     if (!config.apiKey) {
       return {

@@ -190,8 +190,9 @@ pnpm cli thread logs <id>
 | --- | --- | --- |
 | `OPENAI_API_KEY` | 无 | 存在时默认使用 OpenAI provider |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 兼容网关地址 |
-| `MODEL` / `HARNESS_MODEL` | `gpt-4o-mini` | 模型 id |
+| `MODEL` / `HARNESS_MODEL` | 自动探测或 `gpt-4o-mini` | 模型 id；`--model` 优先 |
 | `HARNESS_PROVIDER` | 自动 | `openai` / `mock` |
+| `HARNESS_FORCE_MOCK` | 未设置 | `1` 时强制 mock provider，即使有 key 也不联网（测试用） |
 | `HARNESS_SAFETY` | `standard` | `strict` / `standard` / `permissive` / `off` |
 | `HARNESS_APPROVAL` | 未设置 | **已弃用**的旧别名：`allow→permissive`、`deny→strict`、`ask→standard` |
 | `HARNESS_MAX_STEPS` | 24 | 每个 turn 的 provider 调用上限 |
@@ -222,7 +223,7 @@ harness/
       types.ts          消息、工具、provider 接口
     cli/src/            args / REPL / headless / 渲染
   scripts/              sandbox-poc
-  tests/                148 个离线行为测试
+  tests/                149 个离线行为测试
   docs/
     architecture/       设计文档（先读这里）
     dev/                开发指南

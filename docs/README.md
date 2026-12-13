@@ -62,7 +62,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 | getting-started | ✅ 可用 | 命令已在 Node 24.24.0 上验证 |
 | conventions | ✅ 可用 | 团队约定 |
 | roadmap | 🧭 计划 | 随实现更新 |
-| testing | ✅ 可用 | 148 个离线测试 |
+| testing | ✅ 可用 | 149 个离线测试 |
 | ADR 0001–0005 | ✅ 已接受 | 决策与代价 |
 
 标记含义：✅ 与代码一致；🧭 有设计、部分实现；🚧 只有计划，不要按它写代码。

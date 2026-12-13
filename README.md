@@ -3,7 +3,7 @@
 本地优先的终端编码代理骨架：**一次请求 → 模型 → 工具 → 权限 → 可恢复的事件日志**。M0/M0.5 用 TypeScript + Node 24 + pnpm workspace 实现，目标是先把“可信的一轮”和“可控的执行后端”跑通，再逐步加流式、硬隔离、扩展与编排。
 
 - 当前状态：**M0（骨架）/ M0.5（执行后端）已落地**，并补齐 L2 子代理、L3 队长/船员、L5 指令分层、L4 变更门禁、L6 自动化这几层
-- 测试：148 个离线测试，不需要网络或 API key（demo 默认 mock）
+- 测试：149 个离线测试，不需要网络或 API key（demo 默认 mock）
 - 运行时依赖：仅 `zod`
 - 文档：[docs/README.md](docs/README.md)
 
@@ -105,7 +105,7 @@ npx --yes pnpm@10.18.3 demo
 # provider: openai (deepseek-ai/deepseek-v4.1-flash, detected)
 ```
 
-模型解析顺序：`--model` > 环境变量 `MODEL` > 自动探测（`GET <BASE_URL>/models` 取第一个，进程内缓存一次）> 回落 `gpt-4o-mini`。
+模型解析顺序：`--model` > 环境变量 `MODEL` > 自动探测（`GET <BASE_URL>/models` 取第一个，进程内缓存一次）> 回落 `gpt-4o-mini`。`HARNESS_FORCE_MOCK=1` 会强制 mock，即使有 key 也不联网。
 
 **坑**：不少 new-api 风格网关只给令牌放行部分模型，默认的 `gpt-4o-mini` 会收到 HTTP 403「该令牌无权访问模型 …」。遇到时先跑 `harness models`，再用 `--model <id>` 指定；harness 会把这条 403 改写成「运行 harness models / 用 --model」的可操作提示，而不是裸 JSON。
 
@@ -174,7 +174,7 @@ flowchart LR
 | `pnpm typecheck` | 源码 + 测试类型检查 |
 | `pnpm check` | typecheck + test |
 
-环境变量：`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`MODEL`、`HARNESS_PROVIDER`、`HARNESS_APPROVAL`、`HARNESS_MAX_STEPS`、`HARNESS_TOKEN_BUDGET`、`HARNESS_TOOL_OUTPUT_LIMIT`、`HARNESS_SESSION_DIR`。完整说明见 [getting-started](docs/dev/getting-started.md)。
+环境变量：`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`MODEL`、`HARNESS_PROVIDER`、`HARNESS_APPROVAL`、`HARNESS_MAX_STEPS`、`HARNESS_TOKEN_BUDGET`、`HARNESS_TOOL_OUTPUT_LIMIT`、`HARNESS_SESSION_DIR`、`HARNESS_FORCE_MOCK`。完整说明见 [getting-started](docs/dev/getting-started.md)。
 
 ## 文档
 
@@ -199,7 +199,7 @@ packages/
   core/    agent, context, permissions, providers, sandbox, session, tools, thread, subagents, crew, instructions, gate, artifacts, automations
   cli/     args, REPL, headless, rendering, crew, gate, automations, instructions
 scripts/   sandbox-poc, demo
-tests/     148 个离线行为测试
+tests/     149 个离线行为测试
 docs/      architecture / dev / decisions
 ```
 

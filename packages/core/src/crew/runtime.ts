@@ -42,6 +42,7 @@ export interface CrewSpawnInput {
   task: CrewTaskInput;
   parentSession?: Session;
   crewDepth?: number;
+  workspace?: string;
 }
 
 export interface CrewRunResult {
@@ -142,6 +143,7 @@ export class CrewRuntime {
       id: threadId,
       title: `crew: ${task.goal}`.slice(0, 80),
       task: toThreadTask(task),
+      ...(input.workspace ? { workspace: input.workspace } : {}),
       runner,
     });
     input.parentSession?.append({

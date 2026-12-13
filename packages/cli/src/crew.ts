@@ -40,6 +40,7 @@ export async function runCrewCommand(argv: string[]): Promise<number> {
   const config = loadConfig({ ...(cwd ? { workspace: cwd } : {}) });
   const { provider, notice } = createProvider(config);
   if (notice) process.stderr.write(`${notice}\n`);
+  process.stdout.write(`provider ${provider.id} (${provider.model})\n`);
 
   const runtime = new ThreadRuntime({ workspaceRoot: config.workspace });
   const crew = new CrewRuntime({ runtime, config, provider });
