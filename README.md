@@ -3,7 +3,7 @@
 本地优先的终端编码代理骨架：**一次请求 → 模型 → 工具 → 权限 → 可恢复的事件日志**。M0/M0.5 用 TypeScript + Node 24 + pnpm workspace 实现，目标是先把“可信的一轮”和“可控的执行后端”跑通，再逐步加流式、硬隔离、扩展与编排。
 
 - 当前状态：**M0（骨架）/ M0.5（执行后端）已落地**，并补齐 L2 子代理、L3 队长/船员、L5 指令分层、L4 变更门禁、L6 自动化这几层
-- 测试：150 个离线测试，不需要网络或 API key（demo 默认 mock）
+- 测试：155 个离线测试，不需要网络或 API key（demo 默认 mock）
 - 运行时依赖：仅 `zod`
 - 文档：[docs/README.md](docs/README.md)
 
@@ -132,7 +132,7 @@ npx --yes pnpm@10.18.3 demo
 | 队长/船员（L3）：Task/Report/ask/owner、独立线程、事件恢复 | ✅ 库 + `harness crew` |
 | 指令分层（L5）：会话/AGENTS.md/规则/全局、预算截断、技能索引 | ✅ 库 + Agent 循环 + `harness instructions` |
 | 变更门禁（L4）：sha/检查/批准令牌/fast-forward、可插拔远端 | ✅ 本地；GitHub 适配器未实现 |
-| 自动化（L6）：间隔/每日、文件持久化、重叠跳过、停机补偿 | ✅ 库 + `harness auto` |
+| 自动化（L6）：间隔/每日、文件持久化、重叠跳过、停机补偿、常驻 daemon | ✅ 库 + `harness auto` |
 | 流式 / 重试 / OS 沙箱 / hook / UI / 云端机器 / Slack·Linear | 🚧 见 [capy-parity](docs/architecture/capy-parity.md) |
 
 ## 架构一图
@@ -165,7 +165,7 @@ flowchart LR
 | `pnpm demo` | 五阶段全流程（mock，或检测到 `OPENAI_API_KEY` 时走真实模型） |
 | `pnpm cli crew new "..."` | 起一个 crew 线程并打印 Report |
 | `pnpm cli gate approve <sha>` / `gate merge <branch>` | 本地门禁（令牌 15 分钟） |
-| `pnpm cli auto add/list/pause/resume/remove/tick` | 自动化调度 |
+| `pnpm cli auto add/list/pause/resume/remove/tick/daemon/status` | 自动化调度，daemon 常驻 |
 | `pnpm cli instructions [path]` | 打印该路径会注入哪些指令层 |
 | `pnpm cli --headless "..."` | 单次运行 |
 | `pnpm cli --resume <id>` | 恢复会话 |
@@ -200,7 +200,7 @@ packages/
   core/    agent, context, permissions, providers, sandbox, session, tools, thread, subagents, crew, instructions, gate, artifacts, automations
   cli/     args, REPL, headless, rendering, crew, gate, automations, instructions
 scripts/   sandbox-poc, demo
-tests/     150 个离线行为测试
+tests/     155 个离线行为测试
 docs/      architecture / dev / decisions
 ```
 

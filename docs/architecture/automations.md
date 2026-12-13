@@ -1,6 +1,6 @@
 # 自动化（L6）
 
-> 状态：L6 第 1 步——调度器、文件持久化、CLI（`harness auto`）与 6 条测试已实现。没有常驻后台进程：`tick` 由调用方驱动（CLI 手动、未来由 cron/事件循环驱动）。
+> 状态：L6 第 2 步——调度器、文件持久化、CLI、常驻 daemon（锁/日志轮转/优雅退出）与 11 条测试。`tick` 既可手动也可由 daemon 驱动。
 
 ## 0. 结论
 
@@ -82,9 +82,23 @@ harness auto tick        # 手动推一次，测试与排错用
 
 `auto tick` 打印 `fired / skipped / caught up` 数量与最近 10 条事件。prompt 通过 `ThreadRuntime` 建独立线程、独立工作区执行；没有 API key 时回退 mock provider。
 
-## 6. 边界与下一步
+## 6. 常驻 daemon
 
-- **没有常驻调度进程**：`tick` 必须有人调（cron、编辑器插件或未来的 daemon）；不调用就不会触发，也不会自己写 skip。
+```bash
+harness auto daemon --interval 30s   # 常驻，SIGINT/SIGTERM 优雅退出
+harness auto status                  # daemon 是否在跑 + 每条自动化的 next/last/running
+```
+
+- **单实例锁**：`.harness/automations.pid` 写 `{ pid, startedAt }`；启动时探活（`process.kill(pid, 0)`），活跃就拒绝并打印现有 pid，进程不存在则接管旧锁。退出（含 SIGINT/SIGTERM）删锁。
+- **优雅退出**：收到信号后停止取新 tick，等 `scheduler.whenIdle()`；最多等 30 秒，超时由 CLI 强制 `process.exit(1)`。
+- **日志**：`.harness/automations.log`，每次 tick 一行（时间 / scanned / fired / skipped / caughtUp）；异常单独一行带 stack。超过 1MB 轮转，保留 `.log`、`.1`、`.2` 三份。
+- **status**：读锁文件并探活，打印 `running / stale pid / not running`，再逐条打印 `nextRunAt`、`lastRunAt`、`running since`。
+
+代价：daemon 是单进程单线程，一个慢 run 会推迟后续 tick（错误隔离靠 try/catch 与线程并发 3）；没有跨机器选主，锁只在同一文件系统内有效。
+
+## 7. 边界与下一步
+
+- daemon 需手动启动（或交给系统服务管理器）；进程死掉后没有自动重启。
 - **时区是固定偏移**：没有 IANA 时区与 DST；`09:00+08:00` 在夏令时切换地区会偏移一小时。
 - **没有并发上限**：同一 tick 里多个自动化会同时起线程，由 `ThreadRuntime` 的并发 3 排队兜底。
 - **没有重试**：一次运行失败只体现在线程的失败 Report 里，自动化本身不重试、不告警。

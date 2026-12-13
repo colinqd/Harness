@@ -223,7 +223,7 @@ harness/
       types.ts          消息、工具、provider 接口
     cli/src/            args / REPL / headless / 渲染
   scripts/              sandbox-poc
-  tests/                150 个离线行为测试
+  tests/                155 个离线行为测试
   docs/
     architecture/       设计文档（先读这里）
     dev/                开发指南

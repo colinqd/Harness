@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  AutomationDaemon,
   AutomationStore,
   Scheduler,
   ThreadRuntime,
@@ -7,6 +8,8 @@ import {
   loadConfig,
   parseDaily,
   parseInterval,
+  pidAlive,
+  readDaemonLock,
   type AutomationSpec,
   type HarnessConfig,
 } from "@harness/core";
@@ -20,6 +23,8 @@ export const AUTO_USAGE = [
   "  harness auto pause <id>",
   "  harness auto resume <id>",
   "  harness auto tick                  fire due automations now",
+  "  harness auto daemon [--interval 30s]  run tick in a loop until SIGINT/SIGTERM",
+  "  harness auto status                daemon state + each automation's next/last run",
   "",
   "  State lives in .harness/automations.json; events in .harness/automations.events.jsonl.",
   "",
@@ -36,6 +41,7 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
   const words: string[] = [];
   let every: string | undefined;
   let daily: string | undefined;
+  let intervalArg: string | undefined;
   for (let index = 0; index < rest.length; index += 1) {
     const token = rest[index]!;
     if (token === "--cwd") cwd = rest[(index += 1)];
@@ -43,6 +49,8 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
     else if (token === "--every") every = rest[(index += 1)];
     else if (token.startsWith("--every=")) every = token.slice("--every=".length);
     else if (token === "--daily") daily = rest[(index += 1)];
+    else if (token === "--interval") intervalArg = rest[(index += 1)];
+    else if (token.startsWith("--interval=")) intervalArg = token.slice("--interval=".length);
     else if (token.startsWith("--daily=")) daily = token.slice("--daily=".length);
     else words.push(token);
   }
@@ -116,6 +124,59 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
       process.stdout.write(`${record.id} ${record.enabled ? "enabled" : "paused"}\n`);
       return 0;
     }
+    case "daemon": {
+      const intervalMs = parseIntervalMs(intervalArg ?? "30s");
+      const daemon = new AutomationDaemon({
+        scheduler: createScheduler(config, store),
+        stateDir: join(config.workspace, ".harness"),
+        intervalMs,
+      });
+      const lock = daemon.start();
+      process.stdout.write(
+        `daemon pid ${lock.pid} started ${lock.startedAt}, every ${intervalMs}ms; log ${daemon.logPath}\n`,
+      );
+      let stopping = false;
+      const shutdown = (): void => {
+        if (stopping) return;
+        stopping = true;
+        process.stdout.write("daemon stopping; waiting for in-flight runs...\n");
+        setTimeout(() => process.exit(1), 35_000).unref();
+        void daemon.stop().then(() => process.exit(0));
+      };
+      process.on("SIGINT", shutdown);
+      process.on("SIGTERM", shutdown);
+      await new Promise<void>(() => {});
+      return 0;
+    }
+    case "status": {
+      const lockPath = join(config.workspace, ".harness", "automations.pid");
+      const lock = readDaemonLock(lockPath);
+      if (lock && pidAlive(lock.pid)) {
+        process.stdout.write(`daemon   running (pid ${lock.pid}, started ${lock.startedAt})\n`);
+      } else if (lock) {
+        process.stdout.write(`daemon   stale pid ${lock.pid} (started ${lock.startedAt})\n`);
+      } else {
+        process.stdout.write("daemon   not running\n");
+      }
+      const records = scheduler.list();
+      if (records.length === 0) {
+        process.stdout.write("(no automations)\n");
+        return 0;
+      }
+      for (const record of records) {
+        process.stdout.write(
+          [
+            record.id,
+            record.enabled ? "enabled" : "paused",
+            describeSpec(record.spec),
+            `next ${record.nextRunAt}`,
+            record.lastRunAt ? `last ${record.lastRunAt}` : "last (never)",
+            record.runningSince ? `running since ${record.runningSince}` : "idle",
+          ].join("  ") + "\n",
+        );
+      }
+      return 0;
+    }
     case "tick": {
       const result = scheduler.tick();
       await scheduler.whenIdle();
@@ -131,6 +192,19 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
       process.stderr.write(`error: unknown auto action ${action}\n\n${AUTO_USAGE}`);
       return 2;
   }
+}
+
+function parseIntervalMs(value: string): number {
+  const match = value.trim().match(/^(d+)s*(ms|s|m|h)?$/i);
+  if (!match) {
+    throw new Error(`invalid --interval: ${value} (use 30s, 1m or 500ms)`);
+  }
+  const amount = Number(match[1]);
+  const unit = (match[2] ?? "s").toLowerCase();
+  const factor = unit === "ms" ? 1 : unit === "m" ? 60_000 : unit === "h" ? 3_600_000 : 1000;
+  const ms = amount * factor;
+  if (!Number.isFinite(ms) || ms < 50) throw new Error(`invalid --interval: ${value} (minimum 50ms)`);
+  return ms;
 }
 
 function createScheduler(config: HarnessConfig, store: AutomationStore): Scheduler {
