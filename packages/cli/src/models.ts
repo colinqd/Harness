@@ -1,4 +1,4 @@
-import { listRemoteModels } from "@harness/core";
+import { formatPrice, listRemoteModels, loadPricing } from "@harness/core";
 
 export const MODELS_USAGE = [
   "usage: harness models [--base-url <url>]",
@@ -10,6 +10,9 @@ export const MODELS_USAGE = [
 
 export interface ModelsCommandDeps {
   fetchImpl?: typeof fetch;
+  env?: NodeJS.ProcessEnv;
+  /** Workspace whose .harness/pricing.json applies; defaults to the process cwd. */
+  cwd?: string;
 }
 
 export async function runModelsCommand(argv: string[], deps: ModelsCommandDeps = {}): Promise<number> {
@@ -37,14 +40,16 @@ export async function runModelsCommand(argv: string[], deps: ModelsCommandDeps =
     return 2;
   }
 
-  const apiKey = process.env.OPENAI_API_KEY;
+  const env = deps.env ?? process.env;
+  const apiKey = env.OPENAI_API_KEY;
   if (!apiKey) {
     process.stdout.write(
       "未配置 OPENAI_API_KEY：设置 key（可选 OPENAI_BASE_URL 指向网关）后再运行 harness models。\n",
     );
     return 1;
   }
-  const url = baseUrl ?? process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
+  const url = baseUrl ?? env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
+  const pricing = loadPricing(deps.cwd ?? process.cwd());
 
   try {
     const models = await listRemoteModels({
@@ -53,7 +58,12 @@ export async function runModelsCommand(argv: string[], deps: ModelsCommandDeps =
       ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     });
     process.stdout.write(`gateway ${url}\n`);
-    for (const id of models) process.stdout.write(`${id}\n`);
+    if (pricing.warning) process.stderr.write(`[harness] ${pricing.warning}\n`);
+    for (const id of models) {
+      const price = pricing.priceFor(id);
+      const cost = price ? formatPrice(price) : "unknown (no price entry; costs show unknown)";
+      process.stdout.write(`${id}  ${cost}\n`);
+    }
     process.stdout.write(`(${models.length} model${models.length === 1 ? "" : "s"}; pass --model <id> to use one)\n`);
     return 0;
   } catch (error) {

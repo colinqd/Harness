@@ -61,6 +61,7 @@ export {
   PRICING_FILE,
   costOf,
   dollarsFor,
+  formatPrice,
   loadPricing,
   withPrice,
   type ModelPrice,

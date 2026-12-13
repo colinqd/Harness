@@ -27,21 +27,35 @@ interface CostInfo {
 
 ### 内置
 
+同一个模型，网关可能用好几个 id 暴露出来（裸名、带厂商前缀、有时还带版本后缀）。内置表把已知拼写都收进去，值完全相同：
+
 ```ts
-{ "deepseek-v4.1-flash": { input: 0.30, output: 1.20, cached: 0.006 } }
+{
+  "deepseek-v4.1-flash":            { input: 0.30, output: 1.20, cached: 0.006 },
+  "deepseek-ai/deepseek-v4.1-flash": { input: 0.30, output: 1.20, cached: 0.006 }
+}
 ```
+
+为什么不是「归一化 id 再查表」：id 的差异没有统一规律（前缀、斜杠、后缀都可能出现），猜归一会把两个真的不同的模型搞混；显式列出更安全，代价是新增一个 id 要改一处表。
 
 ### 覆盖：`.harness/pricing.json`
 
 ```json
 {
   "models": {
-    "deepseek-v4.1-flash": { "input": 0.30, "output": 1.20, "cached": 0.006 },
     "gpt-4o-mini": { "input": 0.15, "output": 0.60, "cached": 0.075 }
+  },
+  "aliases": {
+    "openai/gpt-4o-mini": "gpt-4o-mini",
+    "gateway/gpt-4o-mini-2024-07-18": "gpt-4o-mini",
+    "vendor/deepseek-flash": "deepseek-v4.1-flash"
   },
   "fallback": { "input": 0, "output": 0, "cached": 0 }
 }
 ```
+
+- `aliases`：把额外 id 指到某个模型 id，价格按目标解析——先查文件的 `models`，再查**内置表**，所以 `vendor/deepseek-flash → deepseek-v4.1-flash` 这类引用不需要重复抄价格。目标不存在时该 alias 被忽略（不产生 0 价）。
+- 查表顺序：`models`／别名命中的价格 → `fallback` → `unknown`。
 
 - `models` 里没有的模型 → 若文件给了 `fallback`，用它；否则 `unknown`。
 - 文件不存在 → 用内置表（`source: "builtin"`）。
@@ -65,6 +79,18 @@ interface CostInfo {
 
 ## 4. 展示
 
+### `harness models` 标价
+
+```text
+$ harness models
+gateway https://gateway.example/v1
+deepseek-ai/deepseek-v4.1-flash  $0.3 in / $1.2 out / $0.006 cached per Mtok
+mystery-model  unknown (no price entry; costs show unknown)
+(2 models; pass --model <id> to use one)
+```
+
+一眼能看出哪个模型会被计费、哪个只会计 token；`pricing.json` 坏掉时警告走 stderr，列表照常打印（价格是观测信息，不该阻断命令）。
+
 ```text
 $ harness threads
 th-20261213-040426-581236  idle     12 tok (in 9 / out 3 / cached 0) · <$0.0001  say hi
@@ -86,6 +112,12 @@ th-20261213-040419-62ed96  idle     12 tok (in 9 / out 3 / cached 0) · unknown 
 - `rolls a child thread's cost into its parent`：父 `cost` = 自身 + 子，`ownCost` = 自身；
 - `falls back to builtin prices when the pricing file is missing`；
 - `prefers .harness/pricing.json and reports a broken file`：文件优先级、`fallback`、坏文件警告；
+
+`tests/pricing.test.ts`（E 项补充）：
+
+- `prices the bare and vendor-prefixed deepseek ids the same way`；
+- `applies aliases from .harness/pricing.json`（含指向内置 id 的别名）；
+- `shows unknown, not zero, for an unpriced model in models and threads`。
 - `counts a subagent report in the parent session cost`；
 - `counts cached tokens in the token total`。
 

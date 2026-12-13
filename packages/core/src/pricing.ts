@@ -15,8 +15,16 @@ export interface ModelPrice {
 export const PRICING_PATH = [".harness", "pricing.json"] as const;
 export const PRICING_FILE = PRICING_PATH.join("/");
 
+const DEEPSEEK_V41_FLASH: ModelPrice = { input: 0.3, output: 1.2, cached: 0.006 };
+
+/**
+ * Gateways expose the same model under several ids (bare name, vendor-prefixed,
+ * sometimes with a version suffix). Both known spellings ship here so a real run
+ * is priced without any extra configuration.
+ */
 export const BUILTIN_PRICING: Record<string, ModelPrice> = {
-  "deepseek-v4.1-flash": { input: 0.3, output: 1.2, cached: 0.006 },
+  "deepseek-v4.1-flash": DEEPSEEK_V41_FLASH,
+  "deepseek-ai/deepseek-v4.1-flash": DEEPSEEK_V41_FLASH,
 };
 
 const priceEntrySchema = z.object({
@@ -29,6 +37,8 @@ const pricingFileSchema = z.object({
   models: z.record(z.string(), priceEntrySchema),
   /** Price applied to models that have no entry of their own. */
   fallback: priceEntrySchema.optional(),
+  /** Extra ids that should be priced like an existing model id. */
+  aliases: z.record(z.string(), z.string()).optional(),
 });
 
 export interface PriceTable {
@@ -55,7 +65,14 @@ export function loadPricing(workspace: string): PriceTable {
     const issues = parsed.error.issues.map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ");
     return createTable("builtin", { ...BUILTIN_PRICING }, `${PRICING_FILE} is invalid (${issues}); using builtin prices`);
   }
-  return createTable("file", { ...parsed.data.models }, undefined, parsed.data.fallback);
+  const models: Record<string, ModelPrice> = { ...parsed.data.models };
+  // An alias points at a model id, resolved against the file first and the builtin
+  // table second, so a bare alias can reuse a price that ships with harness.
+  for (const [alias, target] of Object.entries(parsed.data.aliases ?? {})) {
+    const price = models[target] ?? BUILTIN_PRICING[target];
+    if (price) models[alias] = price;
+  }
+  return createTable("file", models, undefined, parsed.data.fallback);
 }
 
 function createTable(
@@ -88,6 +105,15 @@ export function costOf(usage: Usage | undefined, model: string, pricing: PriceTa
 export function withPrice(cost: CostInfo, model: string, pricing: PriceTable): CostInfo {
   const price = pricing.priceFor(model);
   return price ? { ...cost, dollars: dollarsFor(cost.tokensByKind, price) } : cost;
+}
+
+/** `$0.3 in / $1.2 out / $0.006 cached per Mtok`, trimmed of trailing zeros. */
+export function formatPrice(price: ModelPrice): string {
+  return `$${trim(price.input)} in / $${trim(price.output)} out / $${trim(price.cached)} cached per Mtok`;
+}
+
+function trim(value: number): string {
+  return String(Number(value.toFixed(6)));
 }
 
 function message(error: unknown): string {
