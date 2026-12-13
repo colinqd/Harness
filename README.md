@@ -51,6 +51,7 @@ export OPENAI_BASE_URL=https://gateway.example/v1   # 可选，含 /v1
 harness models                                      # 看这个令牌能用哪些模型
 harness web                                         # 只读看板：线程/自动化/记忆，默认 127.0.0.1:7788
 harness threads --json | jq -r '.threads[] | select(.status=="failed") | .id'   # 管道用：一行 JSON + 退出码 0/1/2/3
+harness doctor                                      # 环境自检：node/git/key/网关/价格/daemon/worktree/.harness
 harness --headless "读 package.json 回答版本号" --model <id>
 ```
 
@@ -184,6 +185,7 @@ npx --yes pnpm@10.18.3 demo
 | 成本：token 三类 + 价格表（含 aliases）+ 父子汇总 + `unknown` | ✅ |
 | 记忆：`.harness/memory/entries.jsonl` + 独立指令层 + `harness memory` | ✅ |
 | 本地看板：`harness web`（只读、3 秒轮询 JSON、无写入口） | ✅ |
+| 环境自检：`harness doctor`（node/git/key/网关/价格/daemon/worktree/.harness，`--json`） | ✅ |
 | 线程工作区：默认 `git worktree`（分支 `harness/<id>`）、`--workspace`、`thread rm` | ✅ |
 | 子代理（L2）：冷启动、深度 3、FIFO 3、失败 Report、artifacts 上报 | ✅ |
 | 队长/船员（L3）：Task/Report/ask/owner、独立线程、事件恢复 | ✅ 库 + `harness crew` |

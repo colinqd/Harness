@@ -35,6 +35,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 - [conventions](dev/conventions.md) — 代码风格、错误、日志、提交、PR。
 - [testing](dev/testing.md) — 单测、Mock、会话断言、录制回放、评测。
 - [cli-contract](dev/cli-contract.md) — `--json` 输出契约与 0/1/2/3 退出码。
+- [doctor](dev/doctor.md) — `harness doctor` 检查项、warn/fail 判定、为什么只报告不修复。
 - [packaging](dev/packaging.md) — 打包成可 npx / 全局安装的形态，冒烟与 CI。
 - [ADR-0001](decisions/ADR-0001-language-and-runtime.md) — 语言与运行时。
 - [ADR-0002](decisions/ADR-0002-event-sourced-session.md) — 事件溯源会话。

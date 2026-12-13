@@ -119,6 +119,7 @@ export function usage(): string {
     "  harness models                  list the models this token may use (with prices)",
     "  harness threads                 list threads, status and cost",
     "  harness web                     read-only board for threads, automations and memory",
+    "  harness doctor                  check node, git, key, gateway, worktree, .harness write access",
     "  harness thread logs <id>        print a thread event log",
     "",
     "options:",

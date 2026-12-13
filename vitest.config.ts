@@ -20,6 +20,7 @@ export default defineConfig({
       "@harness/cli/web/board": fileURLToPath(new URL("./packages/cli/src/web/board.ts", import.meta.url)),
       "@harness/cli/web": fileURLToPath(new URL("./packages/cli/src/web.ts", import.meta.url)),
       "@harness/cli/exit": fileURLToPath(new URL("./packages/cli/src/exit.ts", import.meta.url)),
+      "@harness/cli/doctor": fileURLToPath(new URL("./packages/cli/src/doctor.ts", import.meta.url)),
     },
   },
   test: {
