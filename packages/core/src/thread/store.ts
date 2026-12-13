@@ -13,7 +13,7 @@ import {
 } from "./events.js";
 import { addCost, EMPTY_COST, tokensOf, type CostInfo } from "../cost.js";
 import { costOf, loadPricing, type PriceTable } from "../pricing.js";
-import type { Report, Task, ThreadCost, ThreadStatus } from "./types.js";
+import { reportSchema, type Report, type Task, type ThreadCost, type ThreadStatus } from "./types.js";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
@@ -158,7 +158,11 @@ export class Thread {
   report(): Report | undefined {
     for (let index = this._events.length - 1; index >= 0; index -= 1) {
       const event = this._events[index]!;
-      if (event.type === "report") return event.report;
+      if (event.type !== "report") continue;
+      // Old logs carry pre-tokens cost shapes ({inputTokens, outputTokens}); normalize
+      // on read so a years-old log cannot crash a current command.
+      const parsed = reportSchema.safeParse(event.report);
+      return parsed.success ? parsed.data : undefined;
     }
     return undefined;
   }

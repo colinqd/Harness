@@ -118,6 +118,7 @@ export function usage(): string {
     "  harness memory <add|list|search|forget>   long-lived memory entries",
     "  harness models                  list the models this token may use (with prices)",
     "  harness threads                 list threads, status and cost",
+    "  harness web                     read-only board for threads, automations and memory",
     "  harness thread logs <id>        print a thread event log",
     "",
     "options:",

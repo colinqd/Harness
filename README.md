@@ -49,6 +49,7 @@ npx --yes pnpm@10.18.3 pack:smoke              # 打包 → 离线安装 → npx
 export OPENAI_API_KEY=sk-...
 export OPENAI_BASE_URL=https://gateway.example/v1   # 可选，含 /v1
 harness models                                      # 看这个令牌能用哪些模型
+harness web                                         # 只读看板：线程/自动化/记忆，默认 127.0.0.1:7788
 harness --headless "读 package.json 回答版本号" --model <id>
 ```
 
@@ -181,6 +182,7 @@ npx --yes pnpm@10.18.3 demo
 | CLI：REPL、headless、`--resume`、`--yes` | ✅ |
 | 成本：token 三类 + 价格表（含 aliases）+ 父子汇总 + `unknown` | ✅ |
 | 记忆：`.harness/memory/entries.jsonl` + 独立指令层 + `harness memory` | ✅ |
+| 本地看板：`harness web`（只读、3 秒轮询 JSON、无写入口） | ✅ |
 | 线程工作区：默认 `git worktree`（分支 `harness/<id>`）、`--workspace`、`thread rm` | ✅ |
 | 子代理（L2）：冷启动、深度 3、FIFO 3、失败 Report、artifacts 上报 | ✅ |
 | 队长/船员（L3）：Task/Report/ask/owner、独立线程、事件恢复 | ✅ 库 + `harness crew` |

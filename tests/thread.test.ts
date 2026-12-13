@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -224,5 +224,25 @@ describe("ThreadRuntime", () => {
     await limited.whenIdle();
     expect(started).toHaveLength(4);
     expect(limited.listThreads().filter((thread) => thread.status === "idle")).toHaveLength(4);
+  });
+  it("reads a pre-tokens report cost without crashing the listing", () => {
+    const workspace = createWorkspace();
+    try {
+      const dir = join(workspace.dir, ".harness", "threads", "th-legacy");
+      mkdirSync(dir, { recursive: true });
+      const lines = [
+        { seq: 1, at: "2026-01-01T00:00:00.000Z", type: "thread", v: 1, id: "th-legacy", title: "old", workspace: workspace.dir, workspaceKind: "directory", model: "mock-1" },
+        { seq: 2, at: "2026-01-01T00:00:01.000Z", type: "report", report: { conclusion: "old log", artifacts: [], asks: [], notes: [], cost: { inputTokens: 44, outputTokens: 15 } } },
+      ];
+      const content = lines.map((line) => JSON.stringify(line) + String.fromCharCode(10)).join("");
+      writeFileSync(join(dir, "events.jsonl"), content);
+      const legacy = new ThreadRuntime({ workspaceRoot: workspace.dir });
+      const [info] = legacy.listThreads();
+      expect(info!.id).toBe("th-legacy");
+      expect(info!.cost.tokensByKind).toEqual({ input: 44, output: 15, cached: 0 });
+      expect(info!.cost.tokens).toBe(59);
+    } finally {
+      workspace.cleanup();
+    }
   });
 });

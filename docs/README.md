@@ -27,6 +27,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 - [extensions](architecture/extensions.md) — 工具/Provider/策略/hook/技能/插件的边界。
 - [orchestration](architecture/orchestration.md) — 子代理、并行、handoff、续跑。
 - [observability-and-eval](architecture/observability-and-eval.md) — 轨迹指标、评测、回归。
+- [web-board](architecture/web-board.md) — `harness web` 只读看板：路由、只读边界、为什么零框架。
 - [roadmap](dev/roadmap.md) — M0 到 M5 的目标、验收、风险。
 
 ### 想贡献代码

@@ -16,6 +16,9 @@ export default defineConfig({
       "@harness/cli/thread": fileURLToPath(new URL("./packages/cli/src/thread.ts", import.meta.url)),
       "@harness/cli/memory": fileURLToPath(new URL("./packages/cli/src/memory.ts", import.meta.url)),
       "@harness/cli/runtime": fileURLToPath(new URL("./packages/cli/src/runtime.ts", import.meta.url)),
+      "@harness/cli/web/server": fileURLToPath(new URL("./packages/cli/src/web/server.ts", import.meta.url)),
+      "@harness/cli/web/board": fileURLToPath(new URL("./packages/cli/src/web/board.ts", import.meta.url)),
+      "@harness/cli/web": fileURLToPath(new URL("./packages/cli/src/web.ts", import.meta.url)),
     },
   },
   test: {
