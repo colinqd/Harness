@@ -2,6 +2,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { estimateTextTokens } from "../context/manager.js";
+import { selectMemories } from "../memory/select.js";
+import { DEFAULT_MEMORY_BUDGET, type MemoryEntry } from "../memory/types.js";
 import { HarnessError } from "../errors.js";
 import {
   BUILTIN_INSTRUCTIONS,
@@ -21,6 +23,15 @@ export interface LoadInstructionsOptions {
   sessionInstructions?: string[];
   budgetTokens?: number;
   skillsDir?: string;
+  /** Long-lived memory entries to inject as their own layer. */
+  memory?: MemoryLayerOptions;
+}
+
+export interface MemoryLayerOptions {
+  entries: MemoryEntry[];
+  query?: string;
+  tags?: string[];
+  budgetTokens?: number;
 }
 
 interface RuleFile {
@@ -41,6 +52,27 @@ export function loadInstructions(options: LoadInstructionsOptions): LoadedInstru
     const content = options.sessionInstructions.map((item) => item.trim()).filter((item) => item !== "").join("\n\n");
     if (content !== "") {
       layers.push(makeLayer("session", "session instructions", content, SESSION_PRIORITY));
+    }
+  }
+
+  // Memory sits above project files: it is the user's standing preference, but a
+  // session instruction still overrides it.
+  const memory = options.memory;
+  if (memory && memory.entries.length > 0) {
+    const selection = selectMemories(memory.entries, {
+      budgetTokens: memory.budgetTokens ?? DEFAULT_MEMORY_BUDGET,
+      ...(memory.query ? { query: memory.query } : {}),
+      ...(memory.tags ? { tags: memory.tags } : {}),
+    });
+    if (selection.entries.length > 0) {
+      layers.push(
+        makeLayer(
+          "memory",
+          `memory (${selection.entries.length} entries${selection.omitted > 0 ? `, ${selection.omitted} omitted` : ""})`,
+          selection.text,
+          90,
+        ),
+      );
     }
   }
 

@@ -21,6 +21,8 @@
 | Provider 流式 | `tests/provider-stream.test.ts` | SSE 拆帧、tool_call 聚合、断流保留部分文本、`--no-stream` 路径、Agent 的 `assistant_delta` |
 | CLI 渲染 | `tests/render.test.ts` | 增量文本只打印一次、重试提示一行 |
 | CLI 模型解析 | `tests/cli-model-paths.test.ts` | thread/crew 走同一工厂、检测模型写进事件、403 → failed |
+| 记忆 | `tests/memory.test.ts` | 增删查、标签过滤、层优先级、预算截断标注、坏行跳过 |
+| 价格 id | `tests/pricing.test.ts` | 两个 deepseek id 同价、aliases、models 标价 |
 | 成本 | `tests/cost.test.ts` | token 三类累加、unknown 不显示 0、父子汇总、价格表回落与覆盖 |
 | CLI 参数 | `tests/cli-args.test.ts` | 参数解析、帮助文本 |
 

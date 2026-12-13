@@ -6,7 +6,7 @@
 
 模型只看得到「被注入的文本」。所以指令系统只回答三个问题：
 
-1. **哪些来源**参与（会话、就近 AGENTS.md、项目根、全局、内置默认、作用域规则、技能索引）。
+1. **哪些来源**参与（会话、记忆、就近 AGENTS.md、项目根、全局、内置默认、作用域规则、技能索引）。
 2. **冲突时谁赢**（高优先级覆盖低优先级，注入时逐层标注来源）。
 3. **放不下怎么办**（超预算按优先级从低到高整层丢弃，并在文本里明示哪一层没加载）。
 
@@ -23,6 +23,7 @@
 | 来源 | 优先级 | 位置 | 说明 |
 | --- | --- | --- | --- |
 | 会话内显式指令 | 100 | `sessionInstructions` | 本次会话里用户/上层直接给的约束 |
+| 记忆条目 | 90 | `.harness/memory/entries.jsonl` | 跨会话长期偏好；按预算注入最近 N 条，见 [memory](memory.md) |
 | 子目录 AGENTS.md | 80 + 目录深度 | `<workspace>/<sub>/AGENTS.md` | 越近的文件优先级越高 |
 | 作用域规则 | 78 | `.harness/rules/*.md` | frontmatter 里 `paths:` 命中时才注入 |
 | 项目根 AGENTS.md | 70 | `<workspace>/AGENTS.md` | 整个仓库的约定 |
@@ -96,6 +97,8 @@ Follow the repository's existing conventions before inventing new ones.
 每层都有 `##` 标题写明来源，模型和人都能对上号；截断时多一个 `## truncated` 段落。
 
 ## 7. 接入点
+
+指令默认开启：`Agent` 每轮都会加载（调用方给 `{ enabled: false }` 才关）。此前 CLI 没传 `instructions` 参数，导致 `AGENTS.md` 与记忆在真实运行里静默失效，现已修正。
 
 - **Agent 主循环**：`AgentOptions.instructions` 传 `{ targetPath?, globalPath?, sessionInstructions?, budgetTokens?, skillsDir? }`；`targetPath` 可以是字符串或返回字符串的函数（工具改完文件后可换目标）。每次 `runTurn` 开始时重新加载（不缓存），指令段拼在 `systemPrompt` 之后、context note 之前，因此同一 turn 内每个 provider 调用都看得到。
 - **事件**：每次 turn 写一条 `instruction_loaded`，字段只有 `sources`（层标签）、`skipped`（被丢弃的层标签）、`tokens`、`budgetTokens`、`truncated`；正文不进日志，避免事件日志变成第二份规则副本。

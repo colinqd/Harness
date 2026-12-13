@@ -11,10 +11,15 @@ import { runCrewCommand } from "./crew.js";
 import { runGateCommand } from "./gate.js";
 import { runAutoCommand } from "./automations.js";
 import { runModelsCommand } from "./models.js";
+import { runMemoryCommand } from "./memory.js";
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   if (argv[0] === "models") {
     return await runModelsCommand(argv.slice(1));
+  }
+
+  if (argv[0] === "memory") {
+    return await runMemoryCommand(argv.slice(1));
   }
 
   if (argv[0] === "auto" || argv[0] === "automations") {

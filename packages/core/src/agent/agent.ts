@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { HarnessConfig } from "../config.js";
 import { loadInstructions } from "../instructions/loader.js";
+import { MemoryStore } from "../memory/store.js";
 import type { LoadedInstructions } from "../instructions/types.js";
 import { ContextManager } from "../context/manager.js";
 import type { PermissionEngine } from "../permissions/engine.js";
@@ -26,6 +27,13 @@ export interface AgentInstructionOptions {
   budgetTokens?: number;
   skillsDir?: string;
   enabled?: boolean;
+  /** Long-lived memory injected between session instructions and project files. */
+  memory?: {
+    enabled?: boolean;
+    query?: string;
+    tags?: string[];
+    budgetTokens?: number;
+  };
 }
 
 export interface AgentOptions {
@@ -277,12 +285,27 @@ export function loadInstructionContext(options: {
   workspace: string;
   instructions?: AgentInstructionOptions;
 }): LoadedInstructions | undefined {
-  const settings = options.instructions;
-  if (!settings || settings.enabled === false) return undefined;
+  // Instructions are on by default: a workspace AGENTS.md or a memory entry must
+  // reach the model without every caller remembering to opt in. Callers opt out
+  // with { enabled: false }.
+  const settings = options.instructions ?? {};
+  if (settings.enabled === false) return undefined;
   const targetPath =
     typeof settings.targetPath === "function" ? settings.targetPath() : settings.targetPath;
+  const memory = settings.memory;
+  const memoryEntries = memory?.enabled === false ? [] : MemoryStore.inWorkspace(options.workspace).list();
   return loadInstructions({
     workspace: options.workspace,
+    ...(memoryEntries.length > 0
+      ? {
+          memory: {
+            entries: memoryEntries,
+            ...(memory?.query ? { query: memory.query } : {}),
+            ...(memory?.tags ? { tags: memory.tags } : {}),
+            ...(memory?.budgetTokens !== undefined ? { budgetTokens: memory.budgetTokens } : {}),
+          },
+        }
+      : {}),
     ...(targetPath ? { targetPath } : {}),
     ...(settings.globalPath ? { globalPath: settings.globalPath } : {}),
     ...(settings.sessionInstructions ? { sessionInstructions: settings.sessionInstructions } : {}),

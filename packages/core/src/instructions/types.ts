@@ -1,4 +1,4 @@
-export type InstructionSource = "session" | "directory" | "rule" | "project" | "global" | "default";
+export type InstructionSource = "session" | "memory" | "directory" | "rule" | "project" | "global" | "default";
 
 export interface InstructionLayer {
   source: InstructionSource;

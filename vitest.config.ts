@@ -14,6 +14,7 @@ export default defineConfig({
       "@harness/cli/models": fileURLToPath(new URL("./packages/cli/src/models.ts", import.meta.url)),
       "@harness/cli/render": fileURLToPath(new URL("./packages/cli/src/render.ts", import.meta.url)),
       "@harness/cli/thread": fileURLToPath(new URL("./packages/cli/src/thread.ts", import.meta.url)),
+      "@harness/cli/memory": fileURLToPath(new URL("./packages/cli/src/memory.ts", import.meta.url)),
       "@harness/cli/runtime": fileURLToPath(new URL("./packages/cli/src/runtime.ts", import.meta.url)),
     },
   },
