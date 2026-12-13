@@ -152,7 +152,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         prompt: args.headless,
         autoApprove: args.yes,
         ...(extraTools ? { extraTools } : {}),
-      ...(hooks ? { hooks } : {}),
         ...(hooks ? { hooks } : {}),
       });
     }
@@ -164,6 +163,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       store,
       autoApprove: args.yes,
       ...(extraTools ? { extraTools } : {}),
+      ...(hooks ? { hooks } : {}),
     });
   } finally {
     await mcp?.close();
