@@ -8,7 +8,8 @@
     "paths": {
       "@harness/core": ["./packages/core/src/index.ts"],
       "@harness/cli/args": ["./packages/cli/src/args.ts"],
-      "@harness/cli/safety": ["./packages/cli/src/safety.ts"]
+      "@harness/cli/safety": ["./packages/cli/src/safety.ts"],
+      "@harness/cli/instructions": ["./packages/cli/src/instructions.ts"]
     }
   },
   "include": ["tests/**/*.ts", "scripts/**/*.ts", "packages/*/src/**/*.ts", "vitest.config.ts"]

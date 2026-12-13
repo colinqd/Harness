@@ -6,8 +6,13 @@ import { runRepl } from "./repl.js";
 import { createProvider } from "./runtime.js";
 import { isNonInteractive, printSafetyBanner, resolveStartupSafety } from "./safety.js";
 import { runThreadCommand } from "./thread.js";
+import { runInstructionsCommand } from "./instructions.js";
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  if (argv[0] === "instructions") {
+    return await runInstructionsCommand(argv.slice(1));
+  }
+
   if (argv[0] === "thread" || argv[0] === "threads") {
     return await runThreadCommand(argv[0] === "threads" ? ["list"] : argv.slice(1));
   }

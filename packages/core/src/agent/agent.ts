@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import type { HarnessConfig } from "../config.js";
+import { loadInstructions } from "../instructions/loader.js";
+import type { LoadedInstructions } from "../instructions/types.js";
 import { ContextManager } from "../context/manager.js";
 import type { PermissionEngine } from "../permissions/engine.js";
 import { RestrictedDirectBackend } from "../sandbox/restricted-direct.js";
@@ -17,6 +19,15 @@ import type {
   Usage,
 } from "../types.js";
 
+export interface AgentInstructionOptions {
+  targetPath?: string | (() => string | undefined);
+  globalPath?: string;
+  sessionInstructions?: string[];
+  budgetTokens?: number;
+  skillsDir?: string;
+  enabled?: boolean;
+}
+
 export interface AgentOptions {
   config: HarnessConfig;
   provider: Provider;
@@ -26,6 +37,7 @@ export interface AgentOptions {
   context?: ContextManager;
   sandbox?: SandboxBackend;
   onEvent?: (event: AgentEvent) => void;
+  instructions?: AgentInstructionOptions;
 }
 
 export interface TurnResult {
@@ -57,6 +69,13 @@ export class Agent {
     return this.options.config;
   }
 
+  private loadInstructionContext(): LoadedInstructions | undefined {
+    return loadInstructionContext({
+      workspace: this.config.workspace,
+      ...(this.options.instructions ? { instructions: this.options.instructions } : {}),
+    });
+  }
+
   async runTurn(input: string, run: { signal?: AbortSignal } = {}): Promise<TurnResult> {
     const { session, provider, tools, permissions } = this.options;
     const emit = (event: AgentEvent) => this.options.onEvent?.(event);
@@ -65,6 +84,18 @@ export class Agent {
 
     session.append({ type: "user_message", text: input });
     emit({ type: "user", text: input });
+
+    const instructions = this.loadInstructionContext();
+    if (instructions) {
+      session.append({
+        type: "instruction_loaded",
+        sources: instructions.layers.map((layer) => layer.label),
+        skipped: instructions.skipped.map((item) => item.label),
+        tokens: instructions.tokens,
+        budgetTokens: instructions.budgetTokens,
+        truncated: instructions.skipped.length > 0,
+      });
+    }
 
     let steps = 0;
     let lastText = "";
@@ -89,9 +120,8 @@ export class Agent {
         this.lastDropped = fit.droppedMessages;
       }
 
-      const system = fit.summary
-        ? `${this.config.systemPrompt}\n\n[context note] ${fit.summary}`
-        : this.config.systemPrompt;
+      const base = instructions ? `${this.config.systemPrompt}\n\n${instructions.text}` : this.config.systemPrompt;
+      const system = fit.summary ? `${base}\n\n[context note] ${fit.summary}` : base;
 
       let completion: CompletionResult;
       try {
@@ -210,6 +240,24 @@ export class Agent {
 
     return finish("max_steps");
   }
+}
+
+export function loadInstructionContext(options: {
+  workspace: string;
+  instructions?: AgentInstructionOptions;
+}): LoadedInstructions | undefined {
+  const settings = options.instructions;
+  if (!settings || settings.enabled === false) return undefined;
+  const targetPath =
+    typeof settings.targetPath === "function" ? settings.targetPath() : settings.targetPath;
+  return loadInstructions({
+    workspace: options.workspace,
+    ...(targetPath ? { targetPath } : {}),
+    ...(settings.globalPath ? { globalPath: settings.globalPath } : {}),
+    ...(settings.sessionInstructions ? { sessionInstructions: settings.sessionInstructions } : {}),
+    ...(settings.budgetTokens !== undefined ? { budgetTokens: settings.budgetTokens } : {}),
+    ...(settings.skillsDir ? { skillsDir: settings.skillsDir } : {}),
+  });
 }
 
 function isAbortError(error: unknown): boolean {

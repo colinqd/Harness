@@ -81,6 +81,15 @@ export interface CrewAskRejectedEvent extends SessionEventBase {
   by: "parent" | "user";
 }
 
+export interface InstructionLoadedEvent extends SessionEventBase {
+  type: "instruction_loaded";
+  sources: string[];
+  skipped: string[];
+  tokens: number;
+  budgetTokens: number;
+  truncated: boolean;
+}
+
 export interface CrewOwnerChangedEvent extends SessionEventBase {
   type: "crew_owner_changed";
   threadId: string;
@@ -169,6 +178,7 @@ export type SessionEvent =
   | CrewAskRejectedEvent
   | CrewAskEscalatedEvent
   | CrewOwnerChangedEvent
+  | InstructionLoadedEvent
   | UserMessageEvent
   | AssistantMessageEvent
   | ToolResultEvent
@@ -210,6 +220,7 @@ export function parseSessionLine(line: string): SessionEvent | undefined {
     case "crew_ask_rejected":
     case "crew_ask_escalated":
     case "crew_owner_changed":
+    case "instruction_loaded":
     case "user_message":
     case "assistant_message":
     case "tool_result":

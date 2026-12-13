@@ -1,6 +1,6 @@
 # 指令与记忆分层（L5）
 
-> 状态：L5 第 1 步，只有加载器与优先级（`packages/core/src/instructions/`）。没接 Agent 主循环、没接 CLI；没有 hooks、没有远程来源。
+> 状态：L5 第 2 步——加载器已接 Agent 主循环（`instruction_loaded` 事件）与 `harness instructions` 子命令。没有 hooks、没有远程来源、没有热加载。
 
 ## 0. 结论
 
@@ -95,9 +95,16 @@ Follow the repository's existing conventions before inventing new ones.
 
 每层都有 `##` 标题写明来源，模型和人都能对上号；截断时多一个 `## truncated` 段落。
 
-## 7. 边界与下一步
+## 7. 接入点
 
-- **没接 Agent 主循环**：`loadInstructions` 是纯函数，调用方拿到 `text` 自己塞进 system prompt；什么时候调用、`targetPath` 取哪个文件，留给下一步。
-- **没接 CLI**、没有热加载/缓存，每次调用重新读盘；文件量小，先不优化。
+- **Agent 主循环**：`AgentOptions.instructions` 传 `{ targetPath?, globalPath?, sessionInstructions?, budgetTokens?, skillsDir? }`；`targetPath` 可以是字符串或返回字符串的函数（工具改完文件后可换目标）。每次 `runTurn` 开始时重新加载（不缓存），指令段拼在 `systemPrompt` 之后、context note 之前，因此同一 turn 内每个 provider 调用都看得到。
+- **事件**：每次 turn 写一条 `instruction_loaded`，字段只有 `sources`（层标签）、`skipped`（被丢弃的层标签）、`tokens`、`budgetTokens`、`truncated`；正文不进日志，避免事件日志变成第二份规则副本。
+- **CLI**：`harness instructions [--cwd <dir>] [--budget <n>] [<path>]` 打印每层来源、优先级、token 数、截断列表与技能索引，用于回答“这条规则为什么没生效”。
+
+## 8. 边界与下一步
+
+- `targetPath` 由调用方决定（Agent 选项或模型上下文），加载器不猜“当前在改哪个文件”。
+- 没有热加载/缓存，每次 turn 重新读盘；文件量小，先不优化。
+- 会话指令一旦很长会挤掉所有仓库规则（优先级最高），需要在调用侧约束长度。
 - **没有 hooks / 远程指令**：L6 再说。
 - 已知取舍：会话指令一旦很长会挤掉所有仓库规则（优先级最高）；这是设计意图，但需要在调用侧约束会话指令的长度。

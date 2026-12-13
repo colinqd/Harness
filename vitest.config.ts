@@ -7,6 +7,7 @@ export default defineConfig({
       "@harness/core": fileURLToPath(new URL("./packages/core/src/index.ts", import.meta.url)),
       "@harness/cli/args": fileURLToPath(new URL("./packages/cli/src/args.ts", import.meta.url)),
       "@harness/cli/safety": fileURLToPath(new URL("./packages/cli/src/safety.ts", import.meta.url)),
+      "@harness/cli/instructions": fileURLToPath(new URL("./packages/cli/src/instructions.ts", import.meta.url)),
     },
   },
   test: {
