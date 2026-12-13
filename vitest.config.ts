@@ -22,6 +22,7 @@ export default defineConfig({
       "@harness/cli/exit": fileURLToPath(new URL("./packages/cli/src/exit.ts", import.meta.url)),
       "@harness/cli/doctor": fileURLToPath(new URL("./packages/cli/src/doctor.ts", import.meta.url)),
       "@harness/cli/skills": fileURLToPath(new URL("./packages/cli/src/skills.ts", import.meta.url)),
+      "@harness/cli/plugins": fileURLToPath(new URL("./packages/cli/src/plugins.ts", import.meta.url)),
     },
   },
   test: {

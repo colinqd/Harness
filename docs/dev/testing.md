@@ -26,6 +26,7 @@
 | MCP | `tests/mcp.test.ts` + `tests/fixtures/fake-mcp-server.mjs` | stdio 全链路、默认 ask 与前缀规则、崩溃隔离、超时、http SSE、Agent 调用 |
 | Hooks | `tests/hooks.test.ts` | preToolUse 改写/拒绝、postToolUse 改写、userPrompt 上下文、抛异常与超时的 fail-closed、failOpen 放行 |
 | 技能 | `tests/skills.test.ts` + `tests/instructions.test.ts` | 三层优先级与来源、frontmatter 缺失报错、只注入索引、`when` 相关标注、`show` 正文、坏文件不牵连 |
+| 插件 | `tests/plugins.test.ts` | 工具注册与 schema 校验、非法 schema 跳过、重名拒绝、high 默认 ask、allow/deny 前缀、异常与超时结构化 |
 | Doctor | `tests/doctor.test.ts` | 全 ok 退出 0、缺 key 是 warn、worktree 失败 fail+建议、`--json` 字段 |
 | CLI 契约 | `tests/cli-json-exit.test.ts` | 五类 `--json` 字段、0/1/2/3 退出码、无 stack、环境错误提示 |
 | Web 看板 | `tests/web.test.ts` | 列表/单线程接口字段、事件顺序、写入 405、HTML 转义、端口占用、空工作区 |

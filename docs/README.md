@@ -31,6 +31,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 - [mcp](architecture/mcp.md) — MCP 客户端：配置、stdio/http、`mcp__<server>__<tool>`、权限前缀规则、失败语义。
 - [hooks](architecture/hooks.md) — Hooks：`.harness/hooks/` 的三个拦截点、fail-closed 与 `hook_event`/`hook_denied` 审计。
 - [skills](architecture/skills.md) — 技能：三层发现与优先级、frontmatter 契约、`when` 相关标注、`harness skills list|show`。
+- [plugins](architecture/plugins.md) — 插件：`.harness/plugins/*.mjs` 的工具形态、schema 子集、权限/超时/异常语义、ctx 边界。
 - [roadmap](dev/roadmap.md) — M0 到 M5 的目标、验收、风险。
 
 ### 想贡献代码

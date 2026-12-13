@@ -1,5 +1,13 @@
 #!/usr/bin/env node
-import { HookRunner, SessionStore, VERSION, loadHooks, loadMcpTools, type HarnessConfig } from "@harness/core";
+import {
+  HookRunner,
+  SessionStore,
+  VERSION,
+  loadHooks,
+  loadMcpTools,
+  loadPlugins,
+  type HarnessConfig,
+} from "@harness/core";
 import { parseArgs, usage } from "./args.js";
 import { runHeadless } from "./headless.js";
 import { runRepl } from "./repl.js";
@@ -16,10 +24,15 @@ import { runWebCommand } from "./web.js";
 import { runDoctorCommand } from "./doctor.js";
 import { runMcpCommand } from "./mcp.js";
 import { runSkillsCommand } from "./skills.js";
+import { runPluginsCommand } from "./plugins.js";
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   if (argv[0] === "skills") {
     return await runSkillsCommand(argv.slice(1));
+  }
+
+  if (argv[0] === "plugins") {
+    return await runPluginsCommand(argv.slice(1));
   }
 
   if (argv[0] === "mcp") {
@@ -137,7 +150,16 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   for (const server of mcp?.servers ?? []) {
     if (server.status === "failed") process.stderr.write(`[harness] mcp server ${server.name} failed: ${server.error ?? "unknown"}\n`);
   }
-  const extraTools = mcp && mcp.tools.length > 0 ? mcp.tools : undefined;
+  const pluginSet = await loadPlugins(activeConfig.workspace).catch((error: unknown) => {
+    process.stderr.write(`[harness] plugins disabled: ${error instanceof Error ? error.message : String(error)}\n`);
+    return undefined;
+  });
+  for (const plugin of pluginSet?.invalid ?? []) {
+    process.stderr.write(`[harness] plugin ${plugin.name} skipped: ${plugin.reason} (${plugin.code})\n`);
+  }
+  const pluginTools = pluginSet?.tools ?? [];
+  const combinedTools = [...(mcp?.tools ?? []), ...pluginTools];
+  const extraTools = combinedTools.length > 0 ? combinedTools : undefined;
   const hookSet = await loadHooks(activeConfig.workspace).catch((error: unknown) => {
     process.stderr.write(`[harness] hooks disabled: ${error instanceof Error ? error.message : String(error)}\n`);
     return undefined;

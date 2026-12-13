@@ -144,6 +144,7 @@ export * from "./crew/index.js";
 
 export * from "./instructions/index.js";
 export * from "./skills/index.js";
+export * from "./plugins/index.js";
 
 export * from "./gate/index.js";
 
