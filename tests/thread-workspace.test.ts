@@ -108,6 +108,48 @@ describe("thread and crew workspaces", () => {
     }
   });
 
+  it("prints the git reason when a worktree cannot be created", async () => {
+    const repo = createRepo();
+    const previous = process.env.GIT_INDEX_FILE;
+    try {
+      // detection still works, but `git worktree add` cannot write its index
+      process.env.GIT_INDEX_FILE = join(repo.dir, "missing", "dir", "index");
+      const captured: string[] = [];
+      const write = process.stderr.write.bind(process.stderr);
+      // @ts-expect-error - test-only stub of the stream writer
+      process.stderr.write = (chunk: string) => {
+        captured.push(String(chunk));
+        return true;
+      };
+      const stdout = process.stdout.write.bind(process.stdout);
+      // @ts-expect-error - test-only stub of the stream writer
+      process.stdout.write = () => true;
+      let code = 1;
+      try {
+        code = await runThreadCommand(["new", "say hi", "--cwd", repo.dir], {
+          env: { HARNESS_FORCE_MOCK: "1" } as NodeJS.ProcessEnv,
+        });
+      } finally {
+        process.stderr.write = write;
+        process.stdout.write = stdout;
+      }
+
+      expect(code).toBe(0);
+      const message = captured.join("");
+      expect(message).toContain("工作区退化");
+      expect(message).toContain("index.lock");
+
+      const runtime = new ThreadRuntime({ workspaceRoot: repo.dir });
+      const [thread] = runtime.listThreads();
+      expect(thread!.workspaceKind).toBe("directory");
+      const fallback = runtime.getThread(thread!.id).events.find((event) => event.type === "workspace_fallback");
+      expect(fallback && "reason" in fallback ? fallback.reason : "").toContain("git worktree add failed");
+    } finally {
+      if (previous === undefined) delete process.env.GIT_INDEX_FILE;
+      else process.env.GIT_INDEX_FILE = previous;
+      repo.cleanup();
+    }
+  });
   it("records why a worktree failed instead of silently using a directory", () => {
     const repo = createRepo();
     try {
