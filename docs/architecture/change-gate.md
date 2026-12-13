@@ -1,6 +1,6 @@
 # 变更门禁（L4）
 
-> 状态：L4 第 2 步——本地门禁 + 可插拔远端 + 批准令牌事件化（`gate_approved` / `recover`）+ CLI（`harness gate approve|merge`）+ `pnpm demo`。GitHub 适配器仍是显式不可用的空壳，不联网。
+> 状态：L4 第 2 步——本地门禁 + 可插拔远端 + 批准令牌事件化（`gate_approved` / `recover`）+ CLI（`harness gate approve|merge`）+ `pnpm demo`。GitHub 适配器（REST v3、纯 fetch、fake-fetch 测试）已实现，仍需真实 token 实测。
 
 ## 0. 结论
 
@@ -67,20 +67,53 @@ flowchart LR
 ```ts
 interface GateRemote {
   kind: string;
-  open(input: { branch; base }): { branch; base; sha };
+  open(input: { branch; base }): GateOpenResult | Promise<GateOpenResult>;
   checks(input: { branch; sha }): Promise<{ ok; results: Array<{ name; ok; exitCode; output? }> }>;
-  approve(input: { branch; sha; approver; ttlSeconds }): GateApproval;
-  merge(input: { branch; base; sha }): { branch; base; sha };
-  close(input: { branch; reason }): void;
+  approve(input: { branch; sha; approver; ttlSeconds }): GateApproval | Promise<GateApproval>;
+  merge(input: { branch; base; sha }): GateMergeResult | Promise<GateMergeResult>;
+  close(input: { branch; reason }): void | Promise<void>;
 }
 ```
 
 - **local**：`open` 解析 git ref；`checks` 用 `spawnSync(command, { shell: true })` 逐条跑，超时默认 120s，输出只保留末尾 2000 字符；`approve` 生成令牌（id / sha / approver / approvedAt / expiresAt）；`merge` 做第 3 节的快进；`close` 目前是空操作。
-- **github（空壳）**：所有方法直接抛 `gate_adapter_unavailable`。要接上，需要满足其一：
-  - 安装 `gh` CLI 并 `gh auth login`（repo scope）；
-  - 或提供 token（`contents:write`、`pull_requests:write`）。
+- **github**：REST v3，纯 `fetch`，不引 octokit、不依赖 `gh` CLI（见下一节）。
 
-  然后按映射实现：`open` → 创建/查询 PR；`checks` → 查 check runs / commit status；`approve` → 记录 review approval（GitHub 自己没有「令牌」概念，需要在 PR body 或 label 记 sha）；`merge` → `PUT /repos/{owner}/{repo}/pulls/{n}/merge` 且 `merge_method: "merge"`（或 `rebase`，看策略）+ `sha` 校验；`close` → 关闭 PR。还要处理：分支保护是否强制、批准是否被 dismiss（新 commit 会让 approval 失效——本地门禁用 sha 对比模拟了这一点）。
+为什么接口里 `open/approve/merge/close` 都允许返回 Promise：本地适配器是同步的（git 命令 + 内存），GitHub 每一步都是网络请求；把接口定成同步，就等于逼 GitHub 适配器在内部用同步 HTTP，那是自欺。因此 `ChangeGate` 的 `open/approve/merge/close` 全部是 `async`，所有调用点（CLI、demo、e2e 脚本、测试）都 `await`。
+
+## 4.1 GitHub 适配器
+
+`GitHubGateRemote`（`packages/core/src/gate/github.ts`）：
+
+- **凭据**：`GITHUB_TOKEN` 或 `GH_TOKEN`（也可 `--token`）。缺 token 时任何动作都抛 `gate_adapter_unavailable`，消息里写清需要 **repo scope（classic）** 或 **contents:write + pull_requests:write（fine-grained）**。
+- **仓库**：`--repo owner/name`，否则 `detectGitHubRepo()` 解析 `git remote get-url origin`（支持 `git@github.com:o/r.git`、`https://github.com/o/r(.git)`、GHES 前缀路径）；解析不出来就报错让人指定，不猜。
+- **API 基址**：`GITHUB_API_URL`（GHES 是 `https://ghe.example/api/v3`），默认 `https://api.github.com`；所有请求带 `accept: application/vnd.github+json` 与 `x-github-api-version: 2022-11-28`。
+
+| 方法 | 行为 | 关键判定 |
+| --- | --- | --- |
+| `open` | `GET /pulls?head=owner:branch&state=all` 找已有 PR；没有就 `POST /pulls`（title/body/head/base） | 幂等：同一个分支不会开出第二个 PR |
+| `checks` | `GET /commits/{sha}/check-runs` + `GET /commits/{sha}/status` | 见下方「全绿判定」 |
+| `approve` | 本地批准令牌 +（若 PR 已存在）`POST /issues/{n}/comments` 留一条可见记录 | PR 还不存在时只记本地，`commented:false`，CLI 打印「GitHub review 规则未满足」 |
+| `merge` | `PUT /pulls/{n}/merge`，body 只有 `{sha, merge_method}` | 默认 `squash`；`merge`/`rebase` 可配；**任何情况下都不带 force**；已合并的 PR 直接返回原 merge sha（幂等，不再调 merge） |
+| `close` | 留一条原因评论后 `PATCH {state:"closed"}` | 不删分支：拒绝合并时要让人能看、能修 |
+
+**全绿判定**（与本地门禁语义一致）：
+
+- 每条 check run：`status !== "completed"` → **pending，不算绿**；`conclusion` 为 `success`/`neutral`/`skipped` → ok；其余（`failure`/`timed_out`/`cancelled`/`action_required`）→ 红。
+- commit status：`state === "success"` → ok；`pending` 不算绿；`failure`/`error` 红。合并成一条 `github-status` 结果，方便在终端一眼看到是「等待中」还是「有红」。
+- `HARNESS_REQUIRED_CHECKS`（或 `--required-check`，可重复）：列表里的名字必须出现在结果里且为绿；缺了算不绿（`required check missing`）。默认空——GitHub 分支保护里的 required checks 没有对第三方开放的读接口，硬猜会造出「假装检查过」的假绿。
+- 一条检查都没报（刚 push、CI 还没开始）也算不绿，避免「没检查 = 通过」。
+
+**权限与分支保护下的行为**：
+
+- 需要 token 能读 checks/status、写 issue comment、合并 PR。`401/403/404` 统一映射成 `gate_adapter_forbidden` 并附上 scopes 提示（404 也可能是 token 看不到私有仓库，不区分）。
+- 分支保护仍然生效：如果保护要求 review approval 或更多检查，`PUT /merge` 会返回 `405`，门禁转成 `gate_not_mergeable` 并把 GitHub 的原话带上。**门禁的本地批准不满足 GitHub 的 review 规则**——它只是我们自己的令牌，加上一条 PR 评论；不会、也不能伪造 code owner 批准。
+- head 在批准后动了：`409` 或 head sha 不一致 → `gate_sha_mismatch`，与本地门禁的「新 commit 让 approval 过期」等价。
+
+**为什么不用 force**：force push / 强制合并会让「检查跑在哪个 commit 上」和「合并的是哪个 commit」脱钩——那正是门禁要防的东西。GitHub 的合并接口本身也没有 force 字段；如果在本地实现里加 `--force`，等于把唯一的护栏拆掉。
+
+**失败怎么回滚**：不自动删分支、不自动关 PR、不自动重跑。检查红或合并被拒时，PR 保持打开、分支保留、原因写在终端与事件里；人修完继续用同一个 PR。自动清理会让「为什么被拒」消失在历史里。
+
+**测试**（`tests/gate-github.test.ts`，8 条，全部 fake fetch、不联网）：open 的请求与 body；success/skipped 算绿；running 不算绿；失败检查按名字报红 + 缺必需检查；merge 用 squash 且 body 无 force；已合并不重复合并；缺 token 报 `gate_adapter_unavailable` 且不发请求；`repoFromRemoteUrl` 四种 URL 形态。
 
 ## 5. 批准令牌的事件源
 
@@ -115,7 +148,7 @@ interface GateRemote {
 | 分支 `feature` 与基线 `main` | PR 的 head / base |
 | `open` 返回 head sha | PR 的 `head.sha` |
 | 检查命令（build / test） | required status checks |
-| 批准令牌（sha + 批准人 + 过期） | review approval（绑定 head sha） |
+| 批准令牌（sha + 批准人 + 过期） | 本地令牌 + PR 评论；**不**等于 review approval |
 | `gate_not_approved` | 缺 required review |
 | `gate_sha_mismatch` | 新 commit 让 approval 过期（dismiss stale approvals） |
 | `gate_checks_failed` | required checks 红 |
@@ -126,14 +159,15 @@ interface GateRemote {
 
 ## 8. CLI 与 demo
 
-- `harness gate approve <sha> [--branch feature] [--approver <name>] [--ttl 900] [--cwd <dir>]`：生成令牌并写事件，打印 sha、批准人与过期时间。
-- `harness gate merge <branch> [--base main] [--check name=command] [--cwd <dir>]`：先 `recover`，打印 head 与每条检查结果（合并前复述），再走完整校验并快进合并。
+- `harness gate approve <sha> [--branch feature] [--approver <name>] [--ttl 900] [--cwd <dir>]`：生成令牌并写事件，打印 sha、批准人与过期时间；GitHub 远端下若 PR 已存在会额外留一条评论，CLI 会打印 `comment recorded on the pull request`，否则打印「本批准不满足 GitHub review 规则」。
+- `harness gate merge <branch> [--base main] [--check name=command] [--cwd <dir>]`：先 `recover`，打印 head 与每条检查结果（合并前复述），再走完整校验并合并。
+- 远端选择：`--remote local|github`（或 `HARNESS_GATE_REMOTE`），GitHub 侧还有 `--repo owner/name`、`--merge-method squash|merge|rebase`、`--token`、`--required-check <name>`。
 - 默认检查是 `npx --yes pnpm@10.18.3 build` 与 `... test`；`--check` 可覆盖。
 - `pnpm demo`（`scripts/demo.ts`）：临时 git 仓库里串「建 crew 线程 → 派子代理 → 子代理报告 → 门禁批准 → 快进合并」，五个阶段各打一行，全程 mock、不联网，结束清理临时目录。
 
 ## 9. 边界与下一步
 
-- GitHub 适配器仍未实现（需要 gh CLI 或 token）。
+- GitHub 适配器的**真实网关行为未实测**：所有断言都在 fake fetch 上，没有用真 token 打过 GitHub。已知未覆盖：分支保护下的 405 原文格式、GHES 的路径差异、check runs 分页（只取第一页 100 条）。
 - 门禁令牌的恢复只认 `gate_approved` 事件；如果日志被截断或换了 session 文件，需要重新批准。
 - 没有并发保护：两个进程同时 `merge` 同一 base 仍有极小的竞争窗口。
 - 检查串行、超时固定、输出截尾，没有缓存与跳过规则。

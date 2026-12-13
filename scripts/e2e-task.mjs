@@ -231,7 +231,7 @@ try {
     }),
     session: gateSession,
   });
-  gate.approve({ branch, sha, approver: "e2e-task", ttlSeconds: 900 });
+  await gate.approve({ branch, sha, approver: "e2e-task", ttlSeconds: 900 });
   const checks = await gate.check({ branch, base: "main" });
   const checkLine = checks.results.map((check) => `${check.name}=${check.ok ? "ok" : "failed"}`).join(", ");
   if (checks.results.some((check) => !check.ok)) fail(`gate checks failed: ${checkLine}`);

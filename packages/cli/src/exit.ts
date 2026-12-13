@@ -11,7 +11,7 @@ export const EXIT = {
 
 export type ExitCode = (typeof EXIT)[keyof typeof EXIT];
 
-const ENVIRONMENT_PREFIXES = ["provider", "models", "network"];
+const ENVIRONMENT_PREFIXES = ["provider", "models", "network", "gate_adapter"];
 const ENVIRONMENT_CODES = new Set([
   "web_port_in_use",
   "web_listen_failed",

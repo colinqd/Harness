@@ -28,6 +28,9 @@ export interface GateApproval {
   approver: string;
   approvedAt: string;
   expiresAt: string;
+  /** GitHub adapter: true when the approval was also recorded as a PR comment. */
+  commented?: boolean;
+  pullRequestUrl?: string;
 }
 
 export interface GateMergeInput {
@@ -49,14 +52,17 @@ export interface GateApproveInput {
   ttlSeconds: number;
 }
 
-/** Pluggable remote: the gate never shells out to a provider directly. */
+/**
+ * Pluggable remote: the gate never shells out to a provider directly.
+ * Each method may be synchronous (local git) or async (GitHub REST).
+ */
 export interface GateRemote {
   readonly kind: string;
-  open(input: { branch: string; base: string }): GateOpenResult;
+  open(input: { branch: string; base: string }): GateOpenResult | Promise<GateOpenResult>;
   checks(input: { branch: string; sha: string }): Promise<GateCheckSummary>;
-  approve(input: GateApproveInput): GateApproval;
-  merge(input: GateMergeInput): GateMergeResult;
-  close(input: { branch: string; reason: string }): void;
+  approve(input: GateApproveInput): GateApproval | Promise<GateApproval>;
+  merge(input: GateMergeInput): GateMergeResult | Promise<GateMergeResult>;
+  close(input: { branch: string; reason: string }): void | Promise<void>;
 }
 
 export interface GateMergedRecord {

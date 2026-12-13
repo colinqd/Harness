@@ -63,7 +63,7 @@ describe("change gate", () => {
     const baseSha = repo.git("rev-parse", "main");
     const sha = commitFile(repo, "feature.txt", "feature\n");
     const gate = new ChangeGate({ remote: new LocalGateRemote({ workspace: repo.dir, checks: [FAIL] }) });
-    gate.approve({ branch: "feature", sha, approver: "colin" });
+    await gate.approve({ branch: "feature", sha, approver: "colin" });
 
     await expect(gate.merge({ branch: "feature", base: "main" })).rejects.toMatchObject({
       code: "gate_checks_failed",
@@ -74,7 +74,7 @@ describe("change gate", () => {
   it("refuses when the head sha changed after approval", async () => {
     const approvedSha = repo.git("rev-parse", "HEAD");
     const gate = new ChangeGate({ remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }) });
-    gate.approve({ branch: "feature", sha: approvedSha, approver: "colin" });
+    await gate.approve({ branch: "feature", sha: approvedSha, approver: "colin" });
     const movedSha = commitFile(repo, "b.txt", "b\n");
 
     await expect(gate.merge({ branch: "feature", base: "main" })).rejects.toMatchObject({
@@ -97,7 +97,7 @@ describe("change gate", () => {
       remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }),
       now: () => new Date(started + 60_000),
     });
-    gate.approve({ branch: "feature", sha, approver: "colin", ttlSeconds: 5 });
+    await gate.approve({ branch: "feature", sha, approver: "colin", ttlSeconds: 5 });
 
     await expect(gate.merge({ branch: "feature", base: "main" })).rejects.toMatchObject({
       code: "gate_approval_expired",
@@ -115,7 +115,7 @@ describe("change gate", () => {
         remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }),
         session,
       });
-      first.approve({ branch: "feature", sha, approver: "colin", ttlSeconds: 600 });
+      await first.approve({ branch: "feature", sha, approver: "colin", ttlSeconds: 600 });
 
       const second = new ChangeGate({
         remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }),
@@ -144,7 +144,7 @@ describe("change gate", () => {
         remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }),
         session,
       });
-      first.approve({ branch: "feature", sha, approver: "colin", ttlSeconds: 5 });
+      await first.approve({ branch: "feature", sha, approver: "colin", ttlSeconds: 5 });
 
       const second = new ChangeGate({
         remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }),
@@ -173,7 +173,7 @@ describe("change gate", () => {
         remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }),
         session,
       });
-      gate.approve({ branch: "feature", sha, approver: "colin", ttlSeconds: 600 });
+      await gate.approve({ branch: "feature", sha, approver: "colin", ttlSeconds: 600 });
 
       const merged = await gate.merge({ branch: "feature", base: "main" });
       expect(merged.sha).toBe(sha);
@@ -205,7 +205,7 @@ describe("change gate", () => {
     repo.git("checkout", "-q", "feature");
 
     const gate = new ChangeGate({ remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }) });
-    gate.approve({ branch: "feature", sha: branchSha, approver: "colin" });
+    await gate.approve({ branch: "feature", sha: branchSha, approver: "colin" });
 
     await expect(gate.merge({ branch: "feature", base: "main" })).rejects.toMatchObject({
       code: "gate_not_fast_forward",
@@ -213,13 +213,11 @@ describe("change gate", () => {
     expect(repo.git("rev-parse", "main")).toBe(mainSha);
   });
 
-  it("leaves the github adapter as an explicit unavailable stub", () => {
-    const remote = new GitHubGateRemote({ repo: "colinqd/harness" });
-    expect(() => remote.open({ branch: "feature", base: "main" })).toThrowError(/gh CLI|token/);
-    try {
-      remote.open({ branch: "feature", base: "main" });
-    } catch (error) {
-      expect(error).toMatchObject({ code: "gate_adapter_unavailable" });
-    }
+  it("refuses the github adapter without a token", async () => {
+    const remote = new GitHubGateRemote({ repo: "colinqd/harness", token: "", env: {} });
+    await expect(remote.open({ branch: "feature", base: "main" })).rejects.toMatchObject({
+      code: "gate_adapter_unavailable",
+    });
+    await expect(remote.open({ branch: "feature", base: "main" })).rejects.toThrow(/repo scope/);
   });
 });

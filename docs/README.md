@@ -60,7 +60,7 @@ harness 是一个本地终端编码代理的 M0 骨架：TypeScript + Node 24 + 
 | orchestration | 🧭 部分 | L2 subagent（冷启动/Report/深度 3/并发排队）已实现；任务图与 handoff 仍 M4 |
 | crew-protocol | 🧭 部分 | L3 契约 + spawn_crew_thread 接线已实现；CLI 与 ask 超时未做 |
 | instructions | 🧭 部分 | L5 分层加载器已接 Agent 循环与 instructions 子命令；hook/远程未做 |
-| change-gate | 🧭 部分 | L4 本地门禁 + 令牌事件化 + CLI + demo；GitHub 适配器未实现 |
+| change-gate | ✅ 本地 + GitHub | L4 本地门禁 + 令牌事件化 + GitHub REST 适配器 + CLI + demo；GitHub 侧未用真 token 实测 |
 | automations | 🧭 部分 | L6 间隔/每日调度、文件持久化、重叠跳过与停机补偿；无常驻进程 |
 | capy-parity | 🧭 对照 | 与 Capy 的能力对照，未做项如实标注 |
 | observability-and-eval | 🚧 计划 | M5 |

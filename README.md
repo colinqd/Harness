@@ -188,7 +188,7 @@ npx --yes pnpm@10.18.3 demo
 | 子代理（L2）：冷启动、深度 3、FIFO 3、失败 Report、artifacts 上报 | ✅ |
 | 队长/船员（L3）：Task/Report/ask/owner、独立线程、事件恢复 | ✅ 库 + `harness crew` |
 | 指令分层（L5）：会话/AGENTS.md/规则/全局、预算截断、技能索引 | ✅ 库 + Agent 循环 + `harness instructions` |
-| 变更门禁（L4）：sha/检查/批准令牌/fast-forward、可插拔远端 | ✅ 本地；GitHub 适配器未实现 |
+| 变更门禁（L4）：sha/检查/批准令牌/fast-forward、可插拔远端 | ✅ 本地 + GitHub 适配器（REST v3，fake-fetch 测试） |
 | 自动化（L6）：间隔/每日、文件持久化、重叠跳过、停机补偿、常驻 daemon、服务定义生成 | ✅ 库 + `harness auto` |
 | OS 沙箱 / hook / UI / 云端机器 / Slack·Linear | 🚧 见 [capy-parity](docs/architecture/capy-parity.md) |
 

@@ -18,7 +18,7 @@ harness 已经具备 Capy 六层里的**协议与本地执行**：事件日志�
 | 队长/船员（Task/Report/ask/owner、事件恢复） | ✅ 已实现（库 + CLI） | `packages/core/src/crew/`、`docs/architecture/crew-protocol.md` | 无 UI；ask 超时/owner lease 靠调用时惰性清扫 |
 | artifacts 上报与读取 | ✅ 已实现 | `packages/core/src/artifacts/` | 只有库 API，没有 CLI/UI |
 | 指令分层（会话/AGENTS.md/规则/全局/技能索引） | ✅ 已实现（库 + Agent 循环 + CLI） | `packages/core/src/instructions/`、`docs/architecture/instructions.md` | 无热加载；`targetPath` 由调用方给 |
-| 变更门禁（sha/检查/批准/fast-forward） | ✅ 本地已实现 | `packages/core/src/gate/`、`docs/architecture/change-gate.md` | GitHub 适配器未实现（需 gh 或 token） |
+| 变更门禁（sha/检查/批准/fast-forward） | ✅ 本地 + GitHub | `packages/core/src/gate/`、`docs/architecture/change-gate.md` | GitHub 适配器已实现，未用真 token 实测 |
 | 自动化（间隔/每日、去重、补偿） | ✅ 库 + CLI + daemon | `packages/core/src/automations/`、`docs/architecture/automations.md` | 单机常驻，没有跨机器调度 |
 | 记忆（跨会话长期记忆） | 🚧 部分 | 指令分层里的全局 `~/.harness/AGENTS.md` 是唯一跨会话载体 | 没有条目化记忆、写入/去重/检索 |
 | 技能（SKILL.md 索引 + 按需读取） | 🚧 部分 | `instructions/loader.ts` 的 `listSkills` / `loadSkill` | 没有技能发现（插件/市场）、没有自动触发 |

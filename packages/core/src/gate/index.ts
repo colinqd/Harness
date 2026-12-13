@@ -12,4 +12,11 @@ export {
 } from "./types.js";
 export { ChangeGate, type ChangeGateOptions } from "./gate.js";
 export { LocalGateRemote, type LocalGateOptions } from "./local.js";
-export { GitHubGateRemote, type GitHubGateOptions } from "./github.js";
+export {
+  GitHubGateRemote,
+  detectGitHubRepo,
+  parseList,
+  repoFromRemoteUrl,
+  type GitHubGateOptions,
+  type GitHubMergeMethod,
+} from "./github.js";

@@ -64,20 +64,25 @@ export class ChangeGate {
     return this.merged;
   }
 
-  open(input: { branch: string; base: string }): GateOpenResult {
-    return this.remote.open(input);
+  async open(input: { branch: string; base: string }): Promise<GateOpenResult> {
+    return await this.remote.open(input);
   }
 
   async check(input: { branch: string; base: string }): Promise<GateCheckSummary> {
-    const opened = this.remote.open(input);
+    const opened = await this.remote.open(input);
     return await this.remote.checks({ branch: opened.branch, sha: opened.sha });
   }
 
-  approve(input: { branch: string; sha: string; approver: string; ttlSeconds?: number }): GateApproval {
+  async approve(input: {
+    branch: string;
+    sha: string;
+    approver: string;
+    ttlSeconds?: number;
+  }): Promise<GateApproval> {
     if (input.approver.trim() === "") {
       throw new HarnessError("invalid approval: approver must not be empty", "gate_not_approved");
     }
-    const approval = this.remote.approve({
+    const approval = await this.remote.approve({
       branch: input.branch,
       sha: input.sha,
       approver: input.approver,
@@ -109,7 +114,7 @@ export class ChangeGate {
         "gate_approval_expired",
       );
     }
-    const opened = this.remote.open(input);
+    const opened = await this.remote.open(input);
     if (opened.sha !== approval.sha) {
       throw new HarnessError(
         `branch ${input.branch} is at ${opened.sha}, approval was for ${approval.sha}`,
@@ -124,7 +129,7 @@ export class ChangeGate {
         "gate_checks_failed",
       );
     }
-    const merged = this.remote.merge({ branch: input.branch, base: input.base, sha: opened.sha });
+    const merged = await this.remote.merge({ branch: input.branch, base: input.base, sha: opened.sha });
     const record: GateMergedRecord = {
       branch: merged.branch,
       base: merged.base,
@@ -147,8 +152,8 @@ export class ChangeGate {
     return merged;
   }
 
-  close(branch: string, reason: string): void {
+  async close(branch: string, reason: string): Promise<void> {
     this.approvals.delete(branch);
-    this.remote.close({ branch, reason });
+    await this.remote.close({ branch, reason });
   }
 }

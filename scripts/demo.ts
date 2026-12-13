@@ -140,7 +140,7 @@ async function main(): Promise<number> {
     session: gateSession,
   });
   const sha = git("rev-parse", "feature");
-  const approval = gate.approve({ branch: "feature", sha, approver: "demo", ttlSeconds: 900 });
+  const approval = await gate.approve({ branch: "feature", sha, approver: "demo", ttlSeconds: 900 });
   console.log(`[4/5] gate approved ${approval.sha} by ${approval.approver} (expires ${approval.expiresAt})`);
 
   const checks = await gate.check({ branch: "feature", base: "main" });
