@@ -95,3 +95,5 @@ export * from "./subagents/index.js";
 export * from "./crew/index.js";
 
 export * from "./instructions/index.js";
+
+export * from "./gate/index.js";
