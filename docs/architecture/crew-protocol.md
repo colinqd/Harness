@@ -153,7 +153,12 @@ Captain 不是新的运行时对象：它是一个承担分发与决策职责的
 
 代价与缺口：恢复依赖父会话日志，换一个父会话就重建不出原来的 crew；crew 线程用独立工作区，父要访问产物得走 `artifacts` 路径；没有 UI，ask 只能由上层代码或队长 agent 处理。
 
-## 7. 边界与下一步
+## 7. CLI
+
+- `harness crew new "<task>" [--cwd <dir>]`：用 `spawn_crew_thread` 起一个 crew 线程跑完，打印线程 id、conclusion、artifacts、needs_parent、asks 与 token 成本；没有 API key 时自动回退 mock provider。
+- crew 命令的验收标准固定为「`harness crew new` 输出包含 Report 结论」，保证 CLI 传进来的 Task 能过 `validateTask`。
+
+## 8. 边界与下一步
 
 - 已接工具层，但没接 CLI：`spawn_crew_thread` 只注册给调用方（队长 agent 或库使用者）。
 - 未定：ask 超时、owner 过期回收、队长自身的执行器、跨机器信任模型。

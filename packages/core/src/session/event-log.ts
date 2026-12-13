@@ -81,6 +81,15 @@ export interface CrewAskRejectedEvent extends SessionEventBase {
   by: "parent" | "user";
 }
 
+export interface GateApprovedEvent extends SessionEventBase {
+  type: "gate_approved";
+  branch: string;
+  sha: string;
+  approver: string;
+  approvedAt: string;
+  expiresAt: string;
+}
+
 export interface GateMergedEvent extends SessionEventBase {
   type: "gate_merged";
   branch: string;
@@ -190,6 +199,7 @@ export type SessionEvent =
   | CrewOwnerChangedEvent
   | InstructionLoadedEvent
   | GateMergedEvent
+  | GateApprovedEvent
   | UserMessageEvent
   | AssistantMessageEvent
   | ToolResultEvent
@@ -233,6 +243,7 @@ export function parseSessionLine(line: string): SessionEvent | undefined {
     case "crew_owner_changed":
     case "instruction_loaded":
     case "gate_merged":
+    case "gate_approved":
     case "user_message":
     case "assistant_message":
     case "tool_result":

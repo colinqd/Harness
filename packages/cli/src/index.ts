@@ -7,8 +7,18 @@ import { createProvider } from "./runtime.js";
 import { isNonInteractive, printSafetyBanner, resolveStartupSafety } from "./safety.js";
 import { runThreadCommand } from "./thread.js";
 import { runInstructionsCommand } from "./instructions.js";
+import { runCrewCommand } from "./crew.js";
+import { runGateCommand } from "./gate.js";
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  if (argv[0] === "crew") {
+    return await runCrewCommand(argv.slice(1));
+  }
+
+  if (argv[0] === "gate") {
+    return await runGateCommand(argv.slice(1));
+  }
+
   if (argv[0] === "instructions") {
     return await runInstructionsCommand(argv.slice(1));
   }

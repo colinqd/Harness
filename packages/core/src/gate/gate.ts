@@ -24,7 +24,7 @@ const DEFAULT_APPROVAL_TTL_SECONDS = 15 * 60;
  */
 export class ChangeGate {
   private readonly remote: GateRemote;
-  private readonly session?: Session;
+  private session?: Session;
   private readonly now: () => Date;
   private readonly approvalTtlSeconds: number;
   private readonly approvals = new Map<string, GateApproval>();
@@ -35,6 +35,25 @@ export class ChangeGate {
     this.session = options.session;
     this.now = options.now ?? (() => new Date());
     this.approvalTtlSeconds = options.approvalTtlSeconds ?? DEFAULT_APPROVAL_TTL_SECONDS;
+  }
+
+  /** Rebuild approval tokens from gate_approved events in a session log. */
+  recover(session: Session): number {
+    this.session = session;
+    let restored = 0;
+    for (const event of session.events) {
+      if (event.type !== "gate_approved") continue;
+      this.approvals.set(event.branch, {
+        id: `gate-recovered-${restored + 1}`,
+        branch: event.branch,
+        sha: event.sha,
+        approver: event.approver,
+        approvedAt: event.approvedAt,
+        expiresAt: event.expiresAt,
+      });
+      restored += 1;
+    }
+    return restored;
   }
 
   get kind(): string {
@@ -65,6 +84,14 @@ export class ChangeGate {
       ttlSeconds: input.ttlSeconds ?? this.approvalTtlSeconds,
     });
     this.approvals.set(input.branch, approval);
+    this.session?.append({
+      type: "gate_approved",
+      branch: approval.branch,
+      sha: approval.sha,
+      approver: approval.approver,
+      approvedAt: approval.approvedAt,
+      expiresAt: approval.expiresAt,
+    });
     return approval;
   }
 

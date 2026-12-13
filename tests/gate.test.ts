@@ -104,6 +104,64 @@ describe("change gate", () => {
     });
   });
 
+  it("keeps a live approval usable after a restart", async () => {
+    const sha = commitFile(repo, "restart.txt", "restart" + String.fromCharCode(10));
+    const workspace = createWorkspace();
+    try {
+      const config = testConfig(workspace.dir);
+      const store = new SessionStore(config.sessionDir);
+      const session = store.create({ workspace: config.workspace, provider: "mock", model: "mock-1" });
+      const first = new ChangeGate({
+        remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }),
+        session,
+      });
+      first.approve({ branch: "feature", sha, approver: "colin", ttlSeconds: 600 });
+
+      const second = new ChangeGate({
+        remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }),
+        session,
+      });
+      expect(second.recover(session)).toBe(1);
+
+      const merged = await second.merge({ branch: "feature", base: "main" });
+      expect(merged.sha).toBe(sha);
+      expect(repo.git("rev-parse", "main")).toBe(sha);
+      expect(session.events.some((event) => event.type === "gate_approved")).toBe(true);
+    } finally {
+      workspace.cleanup();
+    }
+  });
+
+  it("rejects an expired approval after a restart", async () => {
+    const baseSha = repo.git("rev-parse", "main");
+    const sha = commitFile(repo, "expired.txt", "expired" + String.fromCharCode(10));
+    const workspace = createWorkspace();
+    try {
+      const config = testConfig(workspace.dir);
+      const store = new SessionStore(config.sessionDir);
+      const session = store.create({ workspace: config.workspace, provider: "mock", model: "mock-1" });
+      const first = new ChangeGate({
+        remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }),
+        session,
+      });
+      first.approve({ branch: "feature", sha, approver: "colin", ttlSeconds: 5 });
+
+      const second = new ChangeGate({
+        remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }),
+        session,
+        now: () => new Date(Date.now() + 60_000),
+      });
+      second.recover(session);
+
+      await expect(second.merge({ branch: "feature", base: "main" })).rejects.toMatchObject({
+        code: "gate_approval_expired",
+      });
+      expect(repo.git("rev-parse", "main")).toBe(baseSha);
+    } finally {
+      workspace.cleanup();
+    }
+  });
+
   it("fast-forwards and records a gate_merged event", async () => {
     const sha = commitFile(repo, "feature.txt", "feature\n");
     const workspace = createWorkspace();

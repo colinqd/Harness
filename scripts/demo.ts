@@ -1,0 +1,126 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  ChangeGate,
+  CrewRuntime,
+  LocalGateRemote,
+  MockProvider,
+  SessionStore,
+  ThreadRuntime,
+  loadConfig,
+} from "@harness/core";
+
+function text(value: string) {
+  return { message: { role: "assistant" as const, content: [{ type: "text" as const, text: value }] } };
+}
+
+function spawnCall() {
+  return {
+    message: {
+      role: "assistant" as const,
+      content: [
+        {
+          type: "tool_call" as const,
+          id: "demo-spawn-1",
+          name: "spawn_subagent",
+          input: { task: "inspect README.md and list the modules", done_criteria: ["return a conclusion"], max_steps: 4 },
+        },
+      ],
+    },
+  };
+}
+
+async function main(): Promise<number> {
+  const dir = mkdtempSync(join(tmpdir(), "harness-demo-"));
+  const gitConfig = join(dir, "gitconfig");
+  writeFileSync(
+    gitConfig,
+    ["[user]", "\tname = harness-demo", "\temail = demo@example.com", "[init]", "\tdefaultBranch = main", ""].join("\n"),
+  );
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args: string[]): string =>
+    execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
+
+  git("init", "-q");
+  writeFileSync(join(dir, "README.md"), "# demo\n\none module\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "base");
+  git("checkout", "-q", "-b", "feature");
+  writeFileSync(join(dir, "feature.txt"), "feature\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "feature");
+
+  const config = loadConfig({
+    workspace: dir,
+    provider: "mock",
+    model: "mock-1",
+    sessionDir: join(dir, ".harness", "sessions"),
+    safety: { mode: "permissive" },
+  });
+  const provider = new MockProvider({
+    turns: [spawnCall(), text("subagent: README describes one module"), text("crew: one module, safe to merge")],
+  });
+  const runtime = new ThreadRuntime({ workspaceRoot: dir });
+  const crew = new CrewRuntime({ runtime, config, provider });
+
+  const result = await crew.spawn({
+    task: {
+      goal: "summarize the repo structure",
+      done_criteria: ["`harness demo` 输出包含 Report 结论"],
+      scope_out: ["不修改业务代码"],
+      context_files: ["README.md"],
+    },
+  });
+  console.log(`[1/5] crew thread ${result.threadId} created and finished`);
+
+  const sessions = new SessionStore(config.sessionDir);
+  const crewSession = sessions
+    .list()
+    .map((info) => sessions.resume(info.id))
+    .find((session) => session.events.some((event) => event.type === "tool_result" && event.name === "spawn_subagent"));
+  const childResult = crewSession?.events.find((event) => event.type === "tool_result" && event.name === "spawn_subagent");
+  console.log("[2/5] crew spawned a subagent and received its Report");
+
+  let childConclusion = "(no report)";
+  if (childResult?.type === "tool_result") {
+    try {
+      childConclusion = (JSON.parse(childResult.content) as { conclusion?: string }).conclusion ?? childResult.content;
+    } catch {
+      childConclusion = childResult.content;
+    }
+  }
+  console.log(`[3/5] subagent report: ${childConclusion}`);
+  console.log(`      crew report: ${result.report.conclusion}`);
+
+  const gateSession = new SessionStore(config.sessionDir).create({
+    workspace: dir,
+    provider: "mock",
+    model: "mock-1",
+  });
+  const gate = new ChangeGate({
+    remote: new LocalGateRemote({ workspace: dir, checks: [{ name: "demo-check", command: 'node -e "process.exit(0)"' }] }),
+    session: gateSession,
+  });
+  const sha = git("rev-parse", "feature");
+  const approval = gate.approve({ branch: "feature", sha, approver: "demo", ttlSeconds: 900 });
+  console.log(`[4/5] gate approved ${approval.sha} by ${approval.approver} (expires ${approval.expiresAt})`);
+
+  const checks = await gate.check({ branch: "feature", base: "main" });
+  console.log(`      checks: ${checks.results.map((check) => `${check.name}=${check.ok ? "ok" : "failed"}`).join(", ")}`);
+  const merged = await gate.merge({ branch: "feature", base: "main" });
+  console.log(`[5/5] fast-forward merged ${merged.base} -> ${merged.sha}`);
+
+  rmSync(dir, { recursive: true, force: true });
+  return 0;
+}
+
+main()
+  .then((code) => {
+    if (code !== 0) process.exitCode = code;
+  })
+  .catch((error: unknown) => {
+    console.error(`demo failed: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  });
