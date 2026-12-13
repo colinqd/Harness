@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { explainProviderFailure, modelFromArgv, providerForE2E, providerLine } from "./lib/e2e-provider.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const real = process.argv.includes("--real");
@@ -56,7 +57,6 @@ try {
     ChangeGate,
     LocalGateRemote,
     MockProvider,
-    OpenAIProvider,
     PermissionEngine,
     SessionStore,
     ThreadRuntime,
@@ -64,9 +64,7 @@ try {
     createDefaultRegistry,
     createSafetyPolicy,
     formatCost,
-    loadConfig,
     loadPricing,
-    resolveModel,
   } = await import("@harness/core");
 
   // 1. a minimal repo whose test fails on purpose -----------------------------
@@ -110,34 +108,11 @@ try {
   if (red.ok) fail("the baseline test passed; the bug was not committed");
   say(`[1/6] baseline is red: npm test exit ${red.code} (${firstFailure(red.output)})`);
 
-  // 2. provider: scripted mock (default) or the real gateway ------------------
-  const config = loadConfig({
-    workspace: dir,
-    sessionDir: join(dir, ".harness", "sessions"),
-    safety: { mode: "permissive" },
-  });
-  let provider;
-  let providerLine;
-  if (real) {
-    if (!config.apiKey) fail("--real needs OPENAI_API_KEY");
-    const resolved = await resolveModel({
-      ...(process.env.MODEL ? { envModel: process.env.MODEL } : {}),
-      apiKey: config.apiKey,
-      baseUrl: config.baseUrl,
-    });
-    provider = new OpenAIProvider({
-      baseUrl: config.baseUrl,
-      apiKey: config.apiKey,
-      model: resolved.model,
-      timeoutMs: config.timeoutMs,
-      stream: config.stream,
-    });
-    providerLine = `provider: openai (${resolved.model}, ${resolved.source})`;
-  } else {
-    provider = new MockProvider({ turns: scriptedFix("npm test") });
-    providerLine = "provider: mock (scripted read → read → edit → bash → done)";
-  }
-  say(providerLine);
+  // 2. provider through the same factory as the CLI sees -----------------------
+  const setup = await providerForE2E({ real, model: modelFromArgv(process.argv), workspace: dir });
+  const config = { ...setup.config, safety: { mode: "permissive", source: "cli" } };
+  const provider = real ? setup.provider : new MockProvider({ turns: scriptedFix("npm test") });
+  say(providerLine(setup, real));
   say(`workspace: ${dir}`);
 
   // 3. a thread fixes it: read the test, read the source, edit, run the tests --

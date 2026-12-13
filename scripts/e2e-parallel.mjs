@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { explainProviderFailure, modelFromArgv, providerForE2E, providerLine } from "./lib/e2e-provider.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const real = process.argv.includes("--real");
@@ -77,7 +78,6 @@ try {
     ChangeGate,
     LocalGateRemote,
     MockProvider,
-    OpenAIProvider,
     PermissionEngine,
     SessionStore,
     ThreadRuntime,
@@ -85,9 +85,7 @@ try {
     createDefaultRegistry,
     createSafetyPolicy,
     formatCost,
-    loadConfig,
     loadPricing,
-    resolveModel,
   } = (core = await import("@harness/core"));
 
   // 1. a repo with three independent modules and one suite over all of them ----
@@ -127,34 +125,12 @@ try {
   say(`[1/6] baseline is green (npm test exit 0)`);
 
   // 2. provider: scripted mock (default) or the real gateway --------------------
-  const config = loadConfig({
-    workspace: dir,
-    sessionDir: join(dir, ".harness", "sessions"),
-    safety: { mode: "permissive" },
-  });
-  let provider;
-  let providerLine;
-  if (real) {
-    if (!config.apiKey) fail("--real needs OPENAI_API_KEY");
-    const resolved = await resolveModel({
-      ...(process.env.MODEL ? { envModel: process.env.MODEL } : {}),
-      apiKey: config.apiKey,
-      baseUrl: config.baseUrl,
-    });
-    provider = new OpenAIProvider({
-      baseUrl: config.baseUrl,
-      apiKey: config.apiKey,
-      model: resolved.model,
-      timeoutMs: config.timeoutMs,
-      stream: config.stream,
-    });
-    providerLine = `provider: openai (${resolved.model}, ${resolved.source})`;
-  } else {
-    // Metadata only: each thread builds its own scripted provider inside the runner.
-    provider = new MockProvider({ turns: [] });
-    providerLine = "provider: mock (scripted read → edit → bash → done)";
-  }
-  say(providerLine);
+  // 2. provider through the same factory as the CLI sees -----------------------
+  const setup = await providerForE2E({ real, model: modelFromArgv(process.argv), workspace: dir });
+  const config = { ...setup.config, safety: { mode: "permissive", source: "cli" } };
+  // Metadata only for the mock runs: each thread builds its own scripted provider.
+  const provider = real ? setup.provider : new MockProvider({ turns: [] });
+  say(providerLine(setup, real));
   say(`workspace: ${dir}`);
 
   const runtime = new ThreadRuntime({ workspaceRoot: dir, maxConcurrent: 3 });
@@ -229,7 +205,16 @@ try {
   const branches = spawned.map((thread) => git(thread.workspace, "rev-parse", "--abbrev-ref", "HEAD"));
   if (new Set(branches).size !== branches.length) fail(`threads share a branch: ${branches.join(", ")}`);
   const statuses = spawned.map((thread) => runtime.getStatus(thread.id).status);
-  if (statuses.some((status) => status === "failed")) fail(`a thread failed: ${statuses.join(", ")}`);
+  if (statuses.some((status) => status === "failed")) {
+    for (const thread of spawned) {
+      const failure = runtime
+        .getThread(thread.id)
+        .events.find((event) => event.type === "failure");
+      if (failure) say(`      ${thread.id} failed: ${explainProviderFailure(failure.error)}`);
+    }
+    const failedCount = statuses.filter((status) => status === "failed").length;
+    fail(`${failedCount} of ${statuses.length} threads failed; the reason for each is printed above`);
+  }
   for (const thread of spawned) {
     const changed = git(thread.workspace, "diff", "--name-only", "main");
     if (changed !== `src/${moduleOf(thread.title)}.js`) {
