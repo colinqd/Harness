@@ -11,6 +11,7 @@ export default defineConfig({
       "@harness/cli/crew": fileURLToPath(new URL("./packages/cli/src/crew.ts", import.meta.url)),
       "@harness/cli/gate": fileURLToPath(new URL("./packages/cli/src/gate.ts", import.meta.url)),
       "@harness/cli/automations": fileURLToPath(new URL("./packages/cli/src/automations.ts", import.meta.url)),
+      "@harness/cli/models": fileURLToPath(new URL("./packages/cli/src/models.ts", import.meta.url)),
     },
   },
   test: {

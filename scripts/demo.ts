@@ -8,6 +8,7 @@ import {
   LocalGateRemote,
   MockProvider,
   OpenAIProvider,
+  resolveModel,
   SessionStore,
   ThreadRuntime,
   loadConfig,
@@ -58,14 +59,19 @@ async function main(): Promise<number> {
     sessionDir: join(dir, ".harness", "sessions"),
     safety: { mode: "permissive" },
   });
+  const resolved = await resolveModel({
+    ...(process.env.MODEL ? { envModel: process.env.MODEL } : {}),
+    ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+    baseUrl: config.baseUrl,
+  });
   const provider = config.apiKey
-    ? new OpenAIProvider({ baseUrl: config.baseUrl, apiKey: config.apiKey, model: config.model })
+    ? new OpenAIProvider({ baseUrl: config.baseUrl, apiKey: config.apiKey, model: resolved.model })
     : new MockProvider({
         turns: [spawnCall(), text("subagent: README describes one module"), text("crew: one module, safe to merge")],
       });
   console.log(
     provider.id === "openai"
-      ? `provider: openai (${provider.model})`
+      ? `provider: openai (${provider.model}, ${resolved.source})`
       : "provider: mock (no OPENAI_API_KEY; local mock mode)",
   );
   const runtime = new ThreadRuntime({ workspaceRoot: dir });

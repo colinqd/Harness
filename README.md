@@ -3,7 +3,7 @@
 本地优先的终端编码代理骨架：**一次请求 → 模型 → 工具 → 权限 → 可恢复的事件日志**。M0/M0.5 用 TypeScript + Node 24 + pnpm workspace 实现，目标是先把“可信的一轮”和“可控的执行后端”跑通，再逐步加流式、硬隔离、扩展与编排。
 
 - 当前状态：**M0（骨架）/ M0.5（执行后端）已落地**，并补齐 L2 子代理、L3 队长/船员、L5 指令分层、L4 变更门禁、L6 自动化这几层
-- 测试：141 个离线测试，不需要网络或 API key（demo 默认 mock）
+- 测试：148 个离线测试，不需要网络或 API key（demo 默认 mock）
 - 运行时依赖：仅 `zod`
 - 文档：[docs/README.md](docs/README.md)
 
@@ -81,17 +81,35 @@ log      .../.harness/sessions/20261212-120155-52b364.jsonl
 > /exit
 ```
 
-接入真实模型（demo 会自动检测）：
+## 用真实模型跑
+
+需要网关令牌；没有 key 时一切命令都走 mock，不会联网。
 
 ```bash
-export OPENAI_API_KEY=sk-...
-export OPENAI_BASE_URL=https://api.openai.com/v1   # 可选，兼容任意 OpenAI 网关
-export MODEL=gpt-4o-mini                            # 可选
-npx --yes pnpm@10.18.3 demo                        # provider: openai (gpt-4o-mini)
-npx --yes pnpm@10.18.3 cli --headless "列出 src 下的 TypeScript 文件"
+export OPENAI_API_KEY=sk-...                       # 网关令牌
+export OPENAI_BASE_URL=https://gateway.example/v1  # new-api 风格网关，含 /v1
+# export MODEL=...                                 # 可选：跳过自动探测
+
+# 1. 先看这个令牌能用哪些模型
+npx --yes pnpm@10.18.3 cli models
+# gateway https://gateway.example/v1
+# deepseek-ai/deepseek-v4.1-flash
+# (1 model; pass --model <id> to use one)
+
+# 2. 指定模型跑一句话任务
+npx --yes pnpm@10.18.3 cli --headless "读 package.json 并回答版本号" --model deepseek-ai/deepseek-v4.1-flash
+# 0.1.0
+
+# 3. demo 共用同一套解析顺序，有 key 时直接走真实模型
+npx --yes pnpm@10.18.3 demo
+# provider: openai (deepseek-ai/deepseek-v4.1-flash, detected)
 ```
 
-`pnpm demo` 在没有 `OPENAI_API_KEY` 时明确打印「mock 模式」；测试始终只用 mock，不联网。
+模型解析顺序：`--model` > 环境变量 `MODEL` > 自动探测（`GET <BASE_URL>/models` 取第一个，进程内缓存一次）> 回落 `gpt-4o-mini`。
+
+**坑**：不少 new-api 风格网关只给令牌放行部分模型，默认的 `gpt-4o-mini` 会收到 HTTP 403「该令牌无权访问模型 …」。遇到时先跑 `harness models`，再用 `--model <id>` 指定；harness 会把这条 403 改写成「运行 harness models / 用 --model」的可操作提示，而不是裸 JSON。
+
+> 本机验证到的是：网关 + `deepseek-ai/deepseek-v4.1-flash` 端到端可用；上面命令的输出行来自实际运行。没有 key 的机器请只看「五分钟跑起来」的 mock 路径。
 
 > 要求 Node.js >= 22.12（推荐 24 LTS）。仓库在 Node 24.24.0 上验证。
 
@@ -181,7 +199,7 @@ packages/
   core/    agent, context, permissions, providers, sandbox, session, tools, thread, subagents, crew, instructions, gate, artifacts, automations
   cli/     args, REPL, headless, rendering, crew, gate, automations, instructions
 scripts/   sandbox-poc, demo
-tests/     141 个离线行为测试
+tests/     148 个离线行为测试
 docs/      architecture / dev / decisions
 ```
 

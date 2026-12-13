@@ -101,3 +101,13 @@ export * from "./gate/index.js";
 export * from "./artifacts/index.js";
 
 export * from "./automations/index.js";
+
+export {
+  DEFAULT_MODEL,
+  isModelForbiddenError,
+  listRemoteModels,
+  modelForbiddenMessage,
+  resolveModel,
+  type ModelSource,
+  type ResolvedModel,
+} from "./providers/model-resolver.js";

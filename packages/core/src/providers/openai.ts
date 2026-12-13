@@ -1,4 +1,5 @@
 import { ProviderError } from "../errors.js";
+import { isModelForbiddenError, modelForbiddenMessage } from "./model-resolver.js";
 import type {
   AssistantMessage,
   CompletionRequest,
@@ -84,6 +85,9 @@ export class OpenAIProvider implements Provider {
 
       const bodyText = await response.text();
       if (!response.ok) {
+        if (isModelForbiddenError(response.status, bodyText)) {
+          throw new ProviderError(modelForbiddenMessage(this.model, bodyText), "provider_model_forbidden");
+        }
         throw new ProviderError(`provider HTTP ${response.status}: ${bodyText.slice(0, 800)}`, "provider_http");
       }
 

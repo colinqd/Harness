@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { SessionStore, VERSION, loadConfig, type HarnessConfig } from "@harness/core";
+import { SessionStore, VERSION, loadConfig, resolveModel, type HarnessConfig } from "@harness/core";
 import { parseArgs, usage } from "./args.js";
 import { runHeadless } from "./headless.js";
 import { runRepl } from "./repl.js";
@@ -10,8 +10,13 @@ import { runInstructionsCommand } from "./instructions.js";
 import { runCrewCommand } from "./crew.js";
 import { runGateCommand } from "./gate.js";
 import { runAutoCommand } from "./automations.js";
+import { runModelsCommand } from "./models.js";
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  if (argv[0] === "models") {
+    return await runModelsCommand(argv.slice(1));
+  }
+
   if (argv[0] === "auto" || argv[0] === "automations") {
     return await runAutoCommand(argv[0] === "automations" ? argv.slice(1) : argv.slice(1));
   }
@@ -53,7 +58,20 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     ...(args.sessionDir ? { sessionDir: args.sessionDir } : {}),
     ...(args.safety ? { safety: { mode: args.safety } } : {}),
   });
-  const { provider, notice } = createProvider(config);
+  const resolvedModel = await resolveModel({
+    ...(args.model ? { explicit: args.model } : {}),
+    ...(process.env.MODEL ? { envModel: process.env.MODEL } : {}),
+    ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+    baseUrl: config.baseUrl,
+  });
+  if (resolvedModel.source === "detected") {
+    process.stderr.write(
+      `[harness] model ${resolvedModel.model} (auto-detected from /models; pass --model to override)
+`,
+    );
+  }
+  const effectiveConfig: HarnessConfig = { ...config, model: resolvedModel.model };
+  const { provider, notice } = createProvider(effectiveConfig);
   if (notice) process.stderr.write(`${notice}\n`);
 
   const store = new SessionStore(config.sessionDir);
@@ -75,7 +93,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
 
   const activeConfig: HarnessConfig = {
-    ...config,
+    ...effectiveConfig,
     safety: { mode: startup.mode, source: startup.source },
   };
   printSafetyBanner(startup.mode, process.stderr);
