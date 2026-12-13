@@ -52,6 +52,7 @@ harness models                                      # 看这个令牌能用哪�
 harness web                                         # 只读看板：线程/自动化/记忆，默认 127.0.0.1:7788
 harness threads --json | jq -r '.threads[] | select(.status=="failed") | .id'   # 管道用：一行 JSON + 退出码 0/1/2/3
 harness doctor                                      # 环境自检：node/git/key/网关/价格/daemon/worktree/.harness
+node scripts/e2e-parallel.mjs                       # 三条 crew 线程并行改同一仓库的不同文件，再逐个门禁合并
 harness --headless "读 package.json 回答版本号" --model <id>
 ```
 

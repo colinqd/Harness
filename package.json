@@ -20,7 +20,9 @@
     "pack": "node scripts/pack.mjs",
     "pack:smoke": "node scripts/pack-smoke.mjs",
     "e2e": "node scripts/e2e-task.mjs",
-    "e2e:real": "node scripts/e2e-task.mjs --real"
+    "e2e:real": "node scripts/e2e-task.mjs --real",
+    "e2e:parallel": "node scripts/e2e-parallel.mjs",
+    "e2e:parallel:real": "node scripts/e2e-parallel.mjs --real"
   },
   "devDependencies": {
     "@harness/cli": "workspace:*",

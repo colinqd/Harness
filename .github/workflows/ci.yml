@@ -44,3 +44,8 @@ jobs:
         run: node scripts/e2e-task.mjs
         env:
           CI: "true"
+
+      - name: E2E parallel crews (mock provider)
+        run: node scripts/e2e-parallel.mjs
+        env:
+          CI: "true"
