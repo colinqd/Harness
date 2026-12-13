@@ -147,6 +147,7 @@ pnpm cli --headless "列出 src 下的 TypeScript 文件"
 | `pnpm cli --headless "..."` | 单次运行；`--yes` 自动批准 ask 级工具 |
 | `pnpm cli --safety strict` | 用指定安全模式启动（覆盖配置/环境变量） |
 | `pnpm cli --headless "..." --safety off --yes-off` | 非交互下显式关闭审批与路径/命令限制 |
+| `pnpm cli --no-stream` | 关闭 SSE 流式，改回一次性响应（老网关/代理会缓冲 SSE 时用） |
 | `pnpm cli --resume <id>` | 恢复会话并继续 |
 | `pnpm cli thread new "<task>"` | 创建并运行线程，打印 id/status/workspace/log/report |
 | `pnpm cli thread send <id> "..."` | 给线程发消息；waiting 线程会被唤醒 |
@@ -198,6 +199,7 @@ pnpm cli thread logs <id>
 | `HARNESS_MAX_STEPS` | 24 | 每个 turn 的 provider 调用上限 |
 | `HARNESS_TOKEN_BUDGET` | 64000 | 上下文估算预算 |
 | `HARNESS_TIMEOUT_MS` | 120000 | 单次 provider 请求超时；429/5xx/网络错误自动重试最多 3 次 |
+| `HARNESS_STREAM` | 未设置 | `0` 时关闭流式（等同 `--no-stream`） |
 | `HARNESS_TOOL_OUTPUT_LIMIT` | 12000 | 工具结果字符上限，超出落盘 |
 | `HARNESS_SESSION_DIR` | `<workspace>/.harness/sessions` | 事件日志目录 |
 
@@ -224,7 +226,7 @@ harness/
       types.ts          消息、工具、provider 接口
     cli/src/            args / REPL / headless / 渲染
   scripts/              sandbox-poc
-  tests/                165 个离线行为测试
+  tests/                178 个离线行为测试
   docs/
     architecture/       设计文档（先读这里）
     dev/                开发指南

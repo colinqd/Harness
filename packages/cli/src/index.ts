@@ -57,6 +57,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     ...(args.model ? { model: args.model } : {}),
     ...(args.sessionDir ? { sessionDir: args.sessionDir } : {}),
     ...(args.safety ? { safety: { mode: args.safety } } : {}),
+    ...(args.noStream ? { stream: false } : {}),
   });
   const resolvedModel = await resolveModel({
     ...(args.model ? { explicit: args.model } : {}),

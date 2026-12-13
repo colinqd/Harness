@@ -97,6 +97,9 @@ export interface ProviderRetryInfo {
   status?: number;
 }
 
+/** Incremental piece of a completion. Only text is forwarded; tool calls are assembled internally. */
+export type ProviderDelta = { type: "text"; text: string };
+
 export interface CompletionRequest {
   system: string;
   messages: Message[];
@@ -104,6 +107,8 @@ export interface CompletionRequest {
   signal?: AbortSignal;
   /** Called right before each retry so callers can log it. */
   onRetry?: (info: ProviderRetryInfo) => void;
+  /** Called for each streamed text fragment; providers that cannot stream never call it. */
+  onDelta?: (delta: ProviderDelta) => void;
 }
 
 export interface CompletionResult {
@@ -122,7 +127,8 @@ export interface Provider {
 
 export type AgentEvent =
   | { type: "user"; text: string }
-  | { type: "assistant"; text: string }
+  | { type: "assistant"; text: string; streamed?: boolean }
+  | { type: "assistant_delta"; text: string }
   | { type: "tool_start"; callId: string; name: string; input: unknown }
   | { type: "tool_end"; callId: string; name: string; ok: boolean; output: string }
   | { type: "permission"; callId: string; tool: string; allowed: boolean; reason: string }

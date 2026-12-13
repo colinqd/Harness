@@ -26,7 +26,7 @@ pnpm install && pnpm build && pnpm test
 pnpm cli --headless "say hi"
 ```
 
-**已知缺口**：bash 不是沙箱；无流式；无重试；无 tokenizer；REPL 无历史重绘；无插件/子代理。
+**已知缺口**：bash 不是沙箱；无 tokenizer；REPL 无历史重绘；无插件。流式与重试已实现（见 providers.md §4/§5）。
 
 ## M0.5 — 执行后端（已完成，2026-12-12）
 
@@ -55,7 +55,7 @@ pnpm test   # 47 tests
 
 **目标**：让日常使用不别扭，错误可恢复。
 
-- 流式输出：provider `stream`，UI 逐字显示；日志仍在结束后写完整消息。
+- ~~流式输出~~：已实现，见 [providers](docs/architecture/providers.md) §5。
 - provider 重试：429/5xx 指数退避；超时分级；错误信息可操作。
 - 审批规则文件：`.harness/permissions.json`，命令前缀/路径 glob，deny > ask > allow。
 - 会话体验：`--resume` 校验 workspace；启动时列出最近会话；`/sessions`。

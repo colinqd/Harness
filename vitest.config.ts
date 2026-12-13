@@ -12,6 +12,7 @@ export default defineConfig({
       "@harness/cli/gate": fileURLToPath(new URL("./packages/cli/src/gate.ts", import.meta.url)),
       "@harness/cli/automations": fileURLToPath(new URL("./packages/cli/src/automations.ts", import.meta.url)),
       "@harness/cli/models": fileURLToPath(new URL("./packages/cli/src/models.ts", import.meta.url)),
+      "@harness/cli/render": fileURLToPath(new URL("./packages/cli/src/render.ts", import.meta.url)),
     },
   },
   test: {

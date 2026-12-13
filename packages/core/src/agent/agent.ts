@@ -124,12 +124,18 @@ export class Agent {
       const system = fit.summary ? `${base}\n\n[context note] ${fit.summary}` : base;
 
       let completion: CompletionResult;
+      let streamed = false;
       try {
         completion = await provider.complete({
           system,
           messages: fit.messages,
           tools: tools.specs(),
           ...(signal ? { signal } : {}),
+          onDelta: (delta) => {
+            if (delta.type !== "text") return;
+            streamed = true;
+            emit({ type: "assistant_delta", text: delta.text });
+          },
           onRetry: (info) => {
             session.append({
               type: "provider_retry",
@@ -149,6 +155,15 @@ export class Agent {
         });
       } catch (error) {
         if (signal?.aborted || isAbortError(error)) return finish("aborted");
+        const partial = partialStreamText(error);
+        if (partial) {
+          session.append({
+            type: "assistant_message",
+            blocks: [{ type: "text", text: partial }],
+            provider: provider.id,
+            model: provider.model,
+          });
+        }
         session.append({
           type: "error",
           message: error instanceof Error ? error.message : String(error),
@@ -172,7 +187,7 @@ export class Agent {
       for (const block of message.content) {
         if (block.type === "text") {
           lastText += block.text;
-          emit({ type: "assistant", text: block.text });
+          emit({ type: "assistant", text: block.text, ...(streamed ? { streamed: true } : {}) });
         }
       }
 
@@ -274,6 +289,14 @@ export function loadInstructionContext(options: {
     ...(settings.budgetTokens !== undefined ? { budgetTokens: settings.budgetTokens } : {}),
     ...(settings.skillsDir ? { skillsDir: settings.skillsDir } : {}),
   });
+}
+
+/** Text a provider already delivered before its stream broke, so history keeps it. */
+function partialStreamText(error: unknown): string {
+  if (typeof error !== "object" || error === null) return "";
+  const candidate = error as { code?: unknown; partialText?: unknown };
+  if (candidate.code !== "provider_stream_broken") return "";
+  return typeof candidate.partialText === "string" ? candidate.partialText : "";
 }
 
 function isAbortError(error: unknown): boolean {

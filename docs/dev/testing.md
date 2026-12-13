@@ -17,6 +17,9 @@
 | 会话 | `tests/session.test.ts` | append、恢复、损坏行、fork、id 校验 |
 | Agent 循环 | `tests/agent.test.ts` | 工具回传、拒绝、未知工具、maxSteps、中断、恢复 |
 | Provider | `tests/openai-provider.test.ts` | 请求映射、响应解析、HTTP 错误 |
+| Provider 稳定性 | `tests/provider-resilience.test.ts` | 429/5xx/网络重试、退避与 Retry-After、403/401 不重试、超时、`provider_retry` 事件 |
+| Provider 流式 | `tests/provider-stream.test.ts` | SSE 拆帧、tool_call 聚合、断流保留部分文本、`--no-stream` 路径、Agent 的 `assistant_delta` |
+| CLI 渲染 | `tests/render.test.ts` | 增量文本只打印一次、重试提示一行 |
 | CLI 参数 | `tests/cli-args.test.ts` | 参数解析、帮助文本 |
 
 ## 3. MockProvider 用法

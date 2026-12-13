@@ -12,8 +12,16 @@ export function renderEvent(event: AgentEvent, options: RenderOptions): void {
   switch (event.type) {
     case "user":
       return;
+    case "assistant_delta":
+      if (options.showAssistant === false) return;
+      out.write(event.text);
+      return;
     case "assistant":
       if (options.showAssistant === false) return;
+      if (event.streamed) {
+        if (!event.text.endsWith("\n")) out.write("\n");
+        return;
+      }
       out.write(event.text.endsWith("\n") ? event.text : `${event.text}\n`);
       return;
     case "tool_start":

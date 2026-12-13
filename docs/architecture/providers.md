@@ -17,7 +17,10 @@ interface CompletionRequest {
   tools: ToolSpec[];       // name + description + JSON Schema
   signal?: AbortSignal;
   onRetry?: (info: ProviderRetryInfo) => void;   // 每次重试前回调一次
+  onDelta?: (delta: ProviderDelta) => void;      // 流式文本片段；不支持流式的 provider 不调用
 }
+
+type ProviderDelta = { type: "text"; text: string };
 
 interface ProviderRetryInfo {
   attempt: number;   // 第几次重试（1 = 首次失败之后的那次）
@@ -46,6 +49,7 @@ interface CompletionResult {
 - 工具：`tools: [{ type: "function", function: { name, description, parameters } }]`，`tool_choice: "auto"`。
 - 响应：`choices[0].message.content` + `tool_calls[].function.arguments`（JSON 字符串）。
 - 用量：`usage.prompt_tokens` / `completion_tokens` / `prompt_tokens_details.cached_tokens`。
+- 流式：默认 `stream: true`，请求里带 `stream: true` + `stream_options: { include_usage: true }`；SSE 增量只通过 `onDelta` 实时发给 UI，`complete()` 仍然返回**聚合后的完整消息**。网关忽略 `stream` 直接回 JSON、或回的不是 SSE 时自动按一次性响应解析。
 - 超时：默认 120s（`HARNESS_TIMEOUT_MS` / `loadConfig().timeoutMs` 可改），用独立的 `AbortController` 计时，通过 `AbortSignal.any` 与外部 signal 合并；超时抛 `provider_timeout`，消息里带实际毫秒数与 `HARNESS_TIMEOUT_MS` 提示。
 - 重试：429 / 5xx / 网络错误 / 非 JSON / 空 choices 各最多 3 次（`maxRetries`），指数退避 500ms → 1s → 2s（封顶 8s），有 `Retry-After`（秒数或 HTTP 日期）时以它为准；400 / 401 / 403 / 404 一次都不重试，消息直接写清该改什么（密钥、base URL、模型名）。
 
@@ -68,7 +72,7 @@ Mock 不是“假的 OpenAI”，它是**确定性的测试替身**；不要用�
 | 工具调用 | `tool_calls[]`，arguments 是 JSON **字符串** | `content: [{type:"tool_use", input: object}]` | 需要解析/序列化 |
 | 工具结果 | `role: "tool", tool_call_id` | `content: [{type:"tool_result", tool_use_id}]` | 内部统一为 role=tool |
 | 停止原因 | `finish_reason: "tool_calls"` | `stop_reason: "tool_use"` | 映射到内部 StopReason |
-| 流式 | SSE `data: {...}` | SSE 事件类型更多 | M1 |
+| 流式 | SSE `data: {...}` + `[DONE]` | SSE 事件类型更多 | 已实现增量文本 |
 
 M0 只实现 OpenAI。接口刻意保持 provider 中立：`Message` 不出现 `tool_call_id` 之外的厂商字段；转换逻辑集中在适配器，Agent 不知道厂商。
 
@@ -111,33 +115,33 @@ CLI 渲染成 `[provider] retry 1 after HTTP 429, waiting 1000ms`。为什么落
 - 重试对非幂等 HTTP 方法是危险的；`/chat/completions` 重复提交只会多产生一次补全费用，不改服务器状态，因此这里可接受。
 - 超时也参与重试：一个真的卡死的模型会耗时 `4 × 120s`。要更快失败就调低 `HARNESS_TIMEOUT_MS` 或 `maxRetries`。
 
-## 5. 流式（M1 设计，M0 未实现）
+## 5. 流式
 
-M0 的 `complete` 一次性返回，原因：
+`complete()` 的契约没有变：它仍然返回聚合好的 `AssistantMessage`。流式是**同一份响应**的增量视图：
 
-- 事件日志按完整消息落盘，流式只影响 UI 延迟；
-- 工具调用必须等完整 JSON 参数才能校验，流式解析增加复杂度；
-- M0 的目标是可运行骨架，不是交互体验。
+- 请求带 `stream: true` 与 `stream_options: { include_usage: true }`（最后一块才带 usage）。
+- `SseDecoder` 只认 `data:` 行，`[DONE]` 结束；帧可以在任意字节处被切开，解码器自带缓冲，`\r\n` 与 `\n` 都接受，注释与 keep-alive 被丢弃。
+- 每个文本增量先回调 `request.onDelta`，再累加进最终消息；Agent 把它转成 `assistant_delta` 运行时事件，只喂给 UI，**不落盘**。
+- `tool_calls` 的增量按 `index` 聚合：`id` 取首个非空值，`name` 与 `arguments` 都是字符串拼接；流结束后才 `JSON.parse`，失败仍走 `{ __raw }` 路径，由 Registry 的 zod 校验报 invalid input。
+- 流结束后仍然只写一条完整的 `assistant_message`，所以事件日志、压缩、重放与 mock 路径完全一致。
 
-M1 计划增加可选接口：
+### 5.1 网关不配合时
 
-```ts
-interface StreamingProvider extends Provider {
-  stream(request: CompletionRequest): AsyncIterable<ProviderDelta>;
-}
+| 网关行为 | 处理 |
+| --- | --- |
+| 无视 `stream: true`，直接回 JSON | 读完整响应体，按非流式解析（`sawData === false` 分支） |
+| 回 `content-type: application/json` | 直接走非流式解析，不进 SSE 解码器 |
+| 没有响应体 | 同上 |
+| 帧里夹注释 / 空行 | 解码器丢弃 |
+| 流中断（连接被重置） | 抛 `ProviderStreamError(code="provider_stream_broken")`，`partialText` 带已收到的文本，消息提示用 `--no-stream` 重试；**不重试**，因为文本已经显示给用户，重发会重复输出 |
 
-type ProviderDelta =
-  | { type: "text_delta"; text: string }
-  | { type: "tool_call_delta"; index: number; id?: string; name?: string; argumentsDelta?: string }
-  | { type: "usage"; usage: Usage }
-  | { type: "done"; stopReason: StopReason };
-```
+### 5.2 中断时保留内容
 
-约束：
+流断在句子中间时，Agent 在写 `error` 事件**之前**先补一条只含已收到文本的 `assistant_message`。为什么：日志里如果只有一条 `error`，重放时无法解释屏幕上那半句话从哪来；补一条截断的 assistant 消息，历史自洽，模型下一轮也能看到自己说过什么。代价是这条消息在 API 重放时是不完整的句子，但不完整比丢失更好解释。
 
-- Agent 仍然只在流结束后写 `assistant_message`；实时 `assistant_delta` 只发给 UI，不落盘。
-- 中断时保留已收到的文本，写一条“partial”标记（新增事件字段），避免日志里出现无法解释的半条消息。
-- 工具调用参数在 `done` 后统一解析；解析失败走现有的 invalid input 路径。
+### 5.3 关闭
+
+`--no-stream`（或 `HARNESS_STREAM=0`、`config.stream=false`）回到一次性请求。为什么保留：老网关、代理或公司网络会把 SSE 缓冲到结束才吐出，看起来比非流式更慢；出错时也需要一个可对照的路径。mock provider 永远不流式——它是确定性的测试替身，不需要模拟分块。
 
 ## 6. 路由与降级
 
@@ -187,6 +191,7 @@ flowchart TD
 - 断言响应解析：文本、多个 tool_call、usage、stopReason。
 - 断言错误：HTTP 401 → `ProviderError`，且消息里给出可执行的修复提示。
 - 重试相关测试（`tests/provider-resilience.test.ts`）注入假 `fetchImpl` 与假 `sleepImpl`，不真的等：429 后成功、5xx 连续失败后 `gave up after 4 attempts (3 retries)`、403/401 不重试、`Retry-After` 覆盖退避、超时映射成 `provider_timeout`、网络错误重试一次、Agent 把 `provider_retry` 同时写进会话与事件流。
+- 流式测试（`tests/provider-stream.test.ts`）用 `ReadableStream` 造 SSE：增量与最终消息、跨块拆帧、`tool_calls` 按 index 聚合、流中断保留 `partialText`、网关忽略 `stream` 时回退 JSON、`stream: false` 不发流式字段；另测 Agent 的 `assistant_delta` 与断流后历史里的部分文本。
 - Mock 测试 Agent 循环，不测真实模型；评测（M5）才需要录制真实轨迹。
 
 ## 10. 已知限制
@@ -197,3 +202,5 @@ flowchart TD
 - 不支持 tokenizer 精确计数，上下文预算可能偏差。
 - 超时是全局值（`HARNESS_TIMEOUT_MS`），没有按请求类型分级。
 - 退避没有 jitter；没有 circuit breaker，网关持续 5xx 时每次调用都会重试满 3 次。
+- 只转发文本增量：思考内容、工具调用增量都等到流结束才出现，UI 上看不到"正在准备工具调用"。
+- 断流不重试也不续传：已收到的文本会保留，但需要人重新发起。

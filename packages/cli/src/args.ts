@@ -10,12 +10,13 @@ export interface CliArgs {
   safety?: SafetyMode;
   yes: boolean;
   yesOff: boolean;
+  noStream: boolean;
   help: boolean;
   version: boolean;
 }
 
 export function parseArgs(argv: string[]): { args: CliArgs; errors: string[] } {
-  const args: CliArgs = { yes: false, yesOff: false, help: false, version: false };
+  const args: CliArgs = { yes: false, yesOff: false, noStream: false, help: false, version: false };
   const errors: string[] = [];
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -83,6 +84,9 @@ export function parseArgs(argv: string[]): { args: CliArgs; errors: string[] } {
       case "--yes-off":
         args.yesOff = true;
         break;
+      case "--no-stream":
+        args.noStream = true;
+        break;
       case "--help":
       case "-h":
         args.help = true;
@@ -121,6 +125,7 @@ export function usage(): string {
     "  --model <name>                  model id (default: MODEL or gpt-4o-mini)",
     "  --cwd <path>                    workspace root (default: cwd)",
     "  --session-dir <path>            event log directory (default: <workspace>/.harness/sessions)",
+    "  --no-stream                     disable SSE streaming (mock is always non-streaming)",
     "  --yes, -y                       auto-approve ask-level tool calls",
     "  --version, -v                   print version",
     "  --help, -h                      print help",

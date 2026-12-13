@@ -28,6 +28,8 @@ export interface HarnessConfig {
   tokenBudget: number;
   /** Per-request provider timeout; HARNESS_TIMEOUT_MS overrides the 120s default. */
   timeoutMs: number;
+  /** Stream provider deltas to the UI; HARNESS_STREAM=0 or --no-stream turns it off. */
+  stream: boolean;
   toolOutputLimit: number;
   sessionDir: string;
   systemPrompt: string;
@@ -124,6 +126,7 @@ export function loadConfig(
     maxSteps: overrides.maxSteps ?? numberFromEnv(env.HARNESS_MAX_STEPS, 24),
     tokenBudget: overrides.tokenBudget ?? numberFromEnv(env.HARNESS_TOKEN_BUDGET, 64_000),
     timeoutMs: overrides.timeoutMs ?? numberFromEnv(env.HARNESS_TIMEOUT_MS, 120_000),
+    stream: overrides.stream ?? env.HARNESS_STREAM !== "0",
     toolOutputLimit: overrides.toolOutputLimit ?? numberFromEnv(env.HARNESS_TOOL_OUTPUT_LIMIT, 12_000),
     sessionDir:
       overrides.sessionDir ?? env.HARNESS_SESSION_DIR ?? resolve(workspace, ".harness", "sessions"),
@@ -175,6 +178,7 @@ const configSchema = z.object({
   maxSteps: z.number().int().min(1).max(200),
   tokenBudget: z.number().int().min(1_000),
   timeoutMs: z.number().int().min(500),
+  stream: z.boolean(),
   toolOutputLimit: z.number().int().min(500),
   sessionDir: z.string().min(1),
   systemPrompt: z.string().min(1),

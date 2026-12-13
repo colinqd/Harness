@@ -33,6 +33,11 @@ describe("CLI argument parsing", () => {
     expect(parseArgs(["--safety", "yolo"]).errors[0]).toContain("--safety must be");
   });
 
+  it("parses the streaming switch", () => {
+    expect(parseArgs(["--no-stream"]).args.noStream).toBe(true);
+    expect(parseArgs(["--headless", "hi"]).args.noStream).toBe(false);
+  });
+
   it("reports invalid options and missing values", () => {
     expect(parseArgs(["--headless"]).errors).toContain("--headless requires a prompt");
     expect(parseArgs(["--provider", "other"]).errors).toContain("--provider must be openai or mock");
@@ -46,5 +51,6 @@ describe("CLI argument parsing", () => {
     expect(usage()).toContain("--safety");
     expect(usage()).toContain("--yes-off");
     expect(usage()).toContain("HARNESS_SAFETY");
+    expect(usage()).toContain("--no-stream");
   });
 });

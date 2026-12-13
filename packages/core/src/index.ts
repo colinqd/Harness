@@ -38,7 +38,13 @@ export {
   writeTool,
 } from "./tools/index.js";
 export { MockProvider, type MockProviderOptions, type MockTurn } from "./providers/mock.js";
-export { OpenAIProvider, toOpenAIMessage, type OpenAIProviderOptions } from "./providers/openai.js";
+export {
+  OpenAIProvider,
+  ProviderStreamError,
+  toOpenAIMessage,
+  type OpenAIProviderOptions,
+} from "./providers/openai.js";
+export { SseDecoder } from "./providers/sse.js";
 export {
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_POLICY,

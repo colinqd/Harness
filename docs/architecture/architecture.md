@@ -169,13 +169,13 @@ flowchart LR
 | `packages/core/src/providers/` | OpenAI 兼容适配器、Mock provider |
 | `packages/cli/src/` | 参数、REPL、headless、渲染 |
 | `packages/core/src/sandbox/` | 执行后端接口、受限直跑、树回收、输出预算 |
-| `tests/` | 165 个行为测试，全部离线 |
+| `tests/` | 178 个行为测试，全部离线 |
 
 ## 7. 已知代价与下一步
 
 - 单进程、单写者：thread 运行时已有独立日志、并发上限与 FIFO 队列（默认 3），但没有优先级/任务图，跨机器未做；父进程内的 Agent 仍串行。
 - `ThreadSupervisor.runChild` 目前只把 Task 交给 provider 并收集文本 Report；子线程的工具循环与预算传播是 M1/M4。
 - bash 走 `SandboxBackend`（默认 restricted-direct），有 realpath、树回收、64KB 落盘、env 白名单；仍**不是安全沙箱**，真正的隔离（bwrap/容器/job object）放在 M2，见 [sandbox-backend](sandbox-backend.md)。
-- 无流式输出：`Provider.complete` 一次性返回；M1 增加 `stream` 事件，日志仍按完整消息落盘。
+- 流式输出默认开启：`Provider.complete` 通过 `onDelta` 转发增量（`assistant_delta`），返回值仍是完整消息，日志按完整消息落盘；`--no-stream` 关闭。
 - token 估算是字符启发式，不是真实 tokenizer；对中文更保守，但会浪费预算。
 - 会话日志没有 schema 迁移器，只有 `v: 1` 字段；M2 前保持向后兼容的加法式演进。

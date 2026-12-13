@@ -197,7 +197,7 @@ flowchart LR
 
 ## 8. M0 的边界
 
-- 没有流式：一次 provider 调用只产生一个 `assistant` 事件。
+- 流式已实现：provider 的 `onDelta` 转成 `assistant_delta` 实时事件（不落盘），流结束后仍只写一条完整 `assistant_message`；断流时先补一条部分文本再写 `error`。
 - 没有并行工具调用：同一 assistant 消息里的多个 tool_call 串行执行；顺序稳定，便于审计。
 - 没有自动重试/降级路由：provider 失败即 turn 失败。
 - 压缩不做语义摘要：只做“省略/丢弃”，不调用模型生成摘要，避免额外成本与不可复现。
