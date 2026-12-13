@@ -38,3 +38,9 @@ jobs:
         run: npx --yes pnpm@10.18.3 pack:smoke
         env:
           CI: "true"
+
+      # Real-work acceptance: a thread fixes a failing test, the gate merges it.
+      - name: E2E task (mock provider)
+        run: node scripts/e2e-task.mjs
+        env:
+          CI: "true"

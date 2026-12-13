@@ -96,10 +96,31 @@ harness auto status                  # daemon 是否在跑 + 每条自动化的 
 
 代价：daemon 是单进程单线程，一个慢 run 会推迟后续 tick（错误隔离靠 try/catch 与线程并发 3）；没有跨机器选主，锁只在同一文件系统内有效。
 
-## 7. 边界与下一步
+## 7. 服务化（print-only）
 
-- daemon 需手动启动（或交给系统服务管理器）；进程死掉后没有自动重启。
+daemon 要有东西在开机时拉起它，但 harness **不替你装系统服务**：
+
+```bash
+harness auto install-service                       # 打印当前平台的定义（默认行为）
+harness auto install-service --write ./harness.service
+harness auto install-service --write ./harness.service --force   # 覆盖已存在的文件
+```
+
+- Linux：systemd unit（`Type=simple`、`WorkingDirectory`、`ExecStart="<node>" "<cli>" auto daemon …`、`Restart=on-failure`、`KillSignal=SIGTERM`/`TimeoutStopSec=40` 与 daemon 的优雅停机对齐）。
+- macOS：launchd plist（`ProgramArguments`、`WorkingDirectory`、`RunAtLoad`、`KeepAlive.SuccessfulExit=false`、日志路径）。
+- Windows：PowerShell 脚本，用 `Register-ScheduledTask` 注册「登录时启动 + 失败重启 3 次」的计划任务，并靠 `-WorkingDirectory` 固定工作目录。
+- 其他平台：`HarnessError(code="service_platform_unsupported")`，消息列出支持的三类。
+- 默认只打印，`--write <path>` 才落盘；目标已存在且没 `--force` 时退出码 1 并保留原文件（不覆盖别人的配置）。
+
+**为什么不做真正的安装**：写 `/etc/systemd/system`、用户的 `LaunchAgents` 或计划任务都需要提权或改动系统状态，而且一旦装错，用户很难发现它是谁装的、怎么卸。生成一段可审阅的文本，把「装」留给用户（或用户自己的配置管理），代价是多一步复制粘贴——对一个本地优先的工具，这个代价远小于偷偷改系统。
+
+## 8. 边界
+
+- daemon 需手动启动（`auto install-service` 只生成服务定义）；进程死掉后靠服务管理器的重启策略，harness 自己不守护。
 - **时区是固定偏移**：没有 IANA 时区与 DST；`09:00+08:00` 在夏令时切换地区会偏移一小时。
 - **没有并发上限**：同一 tick 里多个自动化会同时起线程，由 `ThreadRuntime` 的并发 3 排队兜底。
 - **没有重试**：一次运行失败只体现在线程的失败 Report 里，自动化本身不重试、不告警。
 - **没有 git 门禁接线**：L4 的 `ChangeGate` 与自动化互不知情；需要时由 prompt 自己调用。
+- 没有跨机器调度，也没有服务状态查询：`auto status` 读的是 pid 锁，不理解 systemd 的 active/failed。
+- unit 里的路径是生成时的绝对路径；移动仓库或换 Node 版本后要重新生成。
+- `--write` 不会创建目录以外的任何东西（不会 `systemctl enable`，也不会 `schtasks /Run`）。

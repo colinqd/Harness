@@ -115,6 +115,8 @@ export function usage(): string {
     "  harness --resume <session-id>   continue an existing session",
     '  harness thread new "<task>"     create and run a thread',
     '  harness thread send <id> "..."  send a message to a thread',
+    "  harness memory <add|list|search|forget>   long-lived memory entries",
+    "  harness models                  list the models this token may use (with prices)",
     "  harness threads                 list threads, status and cost",
     "  harness thread logs <id>        print a thread event log",
     "",

@@ -155,6 +155,8 @@ pnpm cli --headless "列出 src 下的 TypeScript 文件"
 | `pnpm cli thread logs <id>` | 打印线程 JSONL 事件日志 |
 | `pnpm cli thread cancel <id>` | 取消运行/排队中的线程 |
 | `pnpm build` | `tsc -b`，输出 `packages/*/dist` |
+| `pnpm e2e` | 端到端真实任务：坏测试 → 线程修 → 门禁合并 → 断言干净且通过（mock，离线） |
+| `pnpm e2e:real` | 同上但走真实模型（需要 key，会打印真实成本） |
 | `pnpm pack:smoke` | 打包 → 离线安装 → `npx harness` 冒烟（见 [packaging](packaging.md)） |
 | `pnpm test` | vitest，全部离线 |
 | `pnpm test:watch` | 监听模式 |
@@ -227,7 +229,7 @@ harness/
       types.ts          消息、工具、provider 接口
     cli/src/            args / REPL / headless / 渲染
   scripts/              sandbox-poc
-  tests/                202 个离线行为测试
+  tests/                207 个离线行为测试
   docs/
     architecture/       设计文档（先读这里）
     dev/                开发指南

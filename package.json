@@ -18,7 +18,9 @@
     "check": "pnpm typecheck && pnpm test",
     "demo": "tsx --tsconfig tsconfig.dev.json scripts/demo.ts",
     "pack": "node scripts/pack.mjs",
-    "pack:smoke": "node scripts/pack-smoke.mjs"
+    "pack:smoke": "node scripts/pack-smoke.mjs",
+    "e2e": "node scripts/e2e-task.mjs",
+    "e2e:real": "node scripts/e2e-task.mjs --real"
   },
   "devDependencies": {
     "@harness/cli": "workspace:*",

@@ -16,3 +16,11 @@ export {
   type DaemonLoggerOptions,
   type DaemonOptions,
 } from "./daemon.js";
+
+export {
+  DEFAULT_SERVICE_NAME,
+  generateService,
+  type GeneratedService,
+  type ServiceKind,
+  type ServiceOptions,
+} from "./service.js";

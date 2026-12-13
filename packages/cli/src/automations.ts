@@ -1,4 +1,6 @@
-import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   AutomationDaemon,
   AutomationStore,
@@ -6,6 +8,7 @@ import {
   ThreadRuntime,
   describeSpec,
   formatCost,
+  generateService,
   loadConfig,
   parseDaily,
   parseInterval,
@@ -27,6 +30,9 @@ export const AUTO_USAGE = [
   "  harness auto tick                  fire due automations now",
   "  harness auto daemon [--interval 30s]  run tick in a loop until SIGINT/SIGTERM",
   "  harness auto status                daemon state + each automation's next/last run",
+  '  harness auto install-service [--print] [--write <path>] [--force] [--interval 30s]',
+  "                                     print (default) or write a systemd/launchd/schtasks",
+  "                                     definition; never installs it for you",
   "",
   "  State lives in .harness/automations.json; events in .harness/automations.events.jsonl.",
   "",
@@ -45,6 +51,9 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
   let daily: string | undefined;
   let intervalArg: string | undefined;
   let model: string | undefined;
+  let writePath: string | undefined;
+  let force = false;
+  let printService = false;
   for (let index = 0; index < rest.length; index += 1) {
     const token = rest[index]!;
     if (token === "--cwd") cwd = rest[(index += 1)];
@@ -56,6 +65,10 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
     else if (token.startsWith("--interval=")) intervalArg = token.slice("--interval=".length);
     else if (token === "--model") model = rest[(index += 1)];
     else if (token.startsWith("--model=")) model = token.slice("--model=".length);
+    else if (token === "--print") printService = true;
+    else if (token === "--write") writePath = rest[(index += 1)];
+    else if (token.startsWith("--write=")) writePath = token.slice("--write=".length);
+    else if (token === "--force") force = true;
     else if (token.startsWith("--daily=")) daily = token.slice("--daily=".length);
     else words.push(token);
   }
@@ -197,6 +210,33 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
       }
       return 0;
     }
+    case "install-service": {
+      const generated = generateService({
+        platform: process.env.HARNESS_SERVICE_PLATFORM ?? process.platform,
+        nodePath: process.execPath,
+        cliPath: cliEntry(),
+        workspace: baseConfig.workspace,
+        ...(intervalArg ? { intervalMs: parseIntervalMs(intervalArg) } : {}),
+      });
+      if (!writePath || printService) {
+        process.stdout.write(generated.content);
+        if (!writePath) {
+          process.stderr.write(
+            `\n[harness] ${generated.kind} definition printed only; pass --write <path> to save it (harness never installs it for you)\n`,
+          );
+        }
+      }
+      if (writePath) {
+        if (existsSync(writePath) && !force) {
+          process.stderr.write(`error: ${writePath} already exists; pass --force to overwrite\n`);
+          return 1;
+        }
+        mkdirSync(dirname(resolve(writePath)), { recursive: true });
+        writeFileSync(writePath, generated.content, "utf8");
+        process.stderr.write(`[harness] wrote ${generated.kind} definition to ${resolve(writePath)}\n`);
+      }
+      return 0;
+    }
     case "tick": {
       const scheduler = await schedulerFor();
       const result = scheduler.tick();
@@ -226,6 +266,11 @@ function parseIntervalMs(value: string): number {
   const ms = amount * factor;
   if (!Number.isFinite(ms) || ms < 50) throw new Error(`invalid --interval: ${value} (minimum 50ms)`);
   return ms;
+}
+
+/** The compiled CLI entry next to this module, so the service starts the same binary. */
+function cliEntry(): string {
+  return fileURLToPath(new URL("./index.js", import.meta.url));
 }
 
 function createScheduler(config: HarnessConfig, store: AutomationStore, provider: Provider): Scheduler {
