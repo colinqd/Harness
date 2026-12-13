@@ -1,5 +1,5 @@
-import { CrewRuntime, ThreadRuntime, formatCost, loadConfig, type CrewTaskInput } from "@harness/core";
-import { createProvider } from "./runtime.js";
+import { CrewRuntime, ThreadRuntime, formatCost, type CrewTaskInput } from "@harness/core";
+import { setupProvider } from "./runtime.js";
 
 export const CREW_USAGE = [
   "crew commands:",
@@ -7,7 +7,12 @@ export const CREW_USAGE = [
   "",
 ].join("\n");
 
-export async function runCrewCommand(argv: string[]): Promise<number> {
+export interface CrewCommandDeps {
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+}
+
+export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {}): Promise<number> {
   const [action, ...rest] = argv;
   if (action === undefined || action === "help" || action === "--help") {
     process.stdout.write(CREW_USAGE);
@@ -19,6 +24,7 @@ export async function runCrewCommand(argv: string[]): Promise<number> {
   }
 
   let cwd: string | undefined;
+  let model: string | undefined;
   const words: string[] = [];
   for (let index = 0; index < rest.length; index += 1) {
     const token = rest[index]!;
@@ -27,6 +33,11 @@ export async function runCrewCommand(argv: string[]): Promise<number> {
       index += 1;
     } else if (token.startsWith("--cwd=")) {
       cwd = token.slice("--cwd=".length);
+    } else if (token === "--model") {
+      model = rest[index + 1];
+      index += 1;
+    } else if (token.startsWith("--model=")) {
+      model = token.slice("--model=".length);
     } else {
       words.push(token);
     }
@@ -37,9 +48,14 @@ export async function runCrewCommand(argv: string[]): Promise<number> {
     return 2;
   }
 
-  const config = loadConfig({ ...(cwd ? { workspace: cwd } : {}) });
-  const { provider, notice } = createProvider(config);
-  if (notice) process.stderr.write(`${notice}\n`);
+  const setup = await setupProvider({
+    ...(cwd ? { workspace: cwd } : {}),
+    ...(model ? { model } : {}),
+    ...(deps.env ? { env: deps.env } : {}),
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+  });
+  const config = setup.config;
+  const provider = setup.provider;
   process.stdout.write(`provider ${provider.id} (${provider.model})\n`);
 
   const runtime = new ThreadRuntime({ workspaceRoot: config.workspace });

@@ -147,6 +147,7 @@ export class CrewRuntime {
       title: `crew: ${task.goal}`.slice(0, 80),
       task: toThreadTask(task),
       ...(input.workspace ? { workspace: input.workspace } : {}),
+      model: this.provider.model,
       runner,
     });
     input.parentSession?.append({

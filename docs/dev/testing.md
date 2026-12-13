@@ -20,6 +20,7 @@
 | Provider 稳定性 | `tests/provider-resilience.test.ts` | 429/5xx/网络重试、退避与 Retry-After、403/401 不重试、超时、`provider_retry` 事件 |
 | Provider 流式 | `tests/provider-stream.test.ts` | SSE 拆帧、tool_call 聚合、断流保留部分文本、`--no-stream` 路径、Agent 的 `assistant_delta` |
 | CLI 渲染 | `tests/render.test.ts` | 增量文本只打印一次、重试提示一行 |
+| CLI 模型解析 | `tests/cli-model-paths.test.ts` | thread/crew 走同一工厂、检测模型写进事件、403 → failed |
 | 成本 | `tests/cost.test.ts` | token 三类累加、unknown 不显示 0、父子汇总、价格表回落与覆盖 |
 | CLI 参数 | `tests/cli-args.test.ts` | 参数解析、帮助文本 |
 

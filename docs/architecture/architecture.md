@@ -170,7 +170,7 @@ flowchart LR
 | `packages/core/src/providers/` | OpenAI 兼容适配器、Mock provider |
 | `packages/cli/src/` | 参数、REPL、headless、渲染 |
 | `packages/core/src/sandbox/` | 执行后端接口、受限直跑、树回收、输出预算 |
-| `tests/` | 185 个行为测试，全部离线 |
+| `tests/` | 189 个行为测试，全部离线 |
 
 ## 7. 已知代价与下一步
 

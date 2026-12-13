@@ -21,7 +21,8 @@ export interface SchedulerOptions {
   store: AutomationStore;
   runtime: ThreadRuntime;
   config: HarnessConfig;
-  provider: Provider;
+  /** Required for runs; management-only callers (list/add/remove) may omit it. */
+  provider?: Provider;
   runner?: AutomationRunner;
   now?: () => Date;
 }
@@ -35,7 +36,7 @@ export class Scheduler {
   readonly store: AutomationStore;
   private readonly runtime: ThreadRuntime;
   private readonly config: HarnessConfig;
-  private readonly provider: Provider;
+  private readonly provider?: Provider;
   private readonly runner?: AutomationRunner;
   private readonly now: () => Date;
   private readonly sessions: SessionStore;
@@ -184,6 +185,7 @@ export class Scheduler {
       this.runtime.createThread({
         title: `automation ${record.id}`.slice(0, 80),
         task: { goal: record.prompt, completionCriteria: ["return one conclusion"] },
+        ...(this.provider ? { model: this.provider.model } : {}),
         runner,
       });
     });
@@ -201,6 +203,8 @@ export class Scheduler {
     signal: AbortSignal,
   ): Promise<{ text: string; cost?: CostInfo }> {
     if (this.runner) return { text: await this.runner(prompt, thread) };
+    const provider = this.provider;
+    if (!provider) throw new HarnessError("scheduler has no provider for runs", "scheduler_no_provider");
     const config: HarnessConfig = {
       ...this.config,
       workspace: thread.workspace,
@@ -208,20 +212,20 @@ export class Scheduler {
     };
     const session = this.sessions.create({
       workspace: thread.workspace,
-      provider: this.provider.id,
-      model: this.provider.model,
+      provider: provider.id,
+      model: provider.model,
       safetyMode: this.config.safety.mode,
       safetySource: this.config.safety.source,
     });
     const agent = new Agent({
       config,
-      provider: this.provider,
+      provider,
       tools: createDefaultRegistry({ maxOutputChars: this.config.toolOutputLimit }),
       permissions: new PermissionEngine({ policy: createSafetyPolicy({ mode: config.safety.mode }) }),
       session,
     });
     const result = await agent.runTurn(prompt, { signal });
-    return { text: result.text, cost: costOf(result.usage, this.provider.model, this.pricing) };
+    return { text: result.text, cost: costOf(result.usage, provider.model, this.pricing) };
   }
 
   private find(id: string): AutomationRecord {

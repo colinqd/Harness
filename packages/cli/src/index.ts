@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { SessionStore, VERSION, loadConfig, resolveModel, type HarnessConfig } from "@harness/core";
+import { SessionStore, VERSION, type HarnessConfig } from "@harness/core";
 import { parseArgs, usage } from "./args.js";
 import { runHeadless } from "./headless.js";
 import { runRepl } from "./repl.js";
-import { createProvider } from "./runtime.js";
+import { setupProvider } from "./runtime.js";
 import { isNonInteractive, printSafetyBanner, resolveStartupSafety } from "./safety.js";
 import { runThreadCommand } from "./thread.js";
 import { runInstructionsCommand } from "./instructions.js";
@@ -51,29 +51,16 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return 2;
   }
 
-  const config = loadConfig({
+  const setup = await setupProvider({
     ...(args.cwd ? { workspace: args.cwd } : {}),
-    ...(args.provider ? { provider: args.provider } : {}),
+    ...(args.provider ? { providerKind: args.provider } : {}),
     ...(args.model ? { model: args.model } : {}),
     ...(args.sessionDir ? { sessionDir: args.sessionDir } : {}),
-    ...(args.safety ? { safety: { mode: args.safety } } : {}),
+    ...(args.safety ? { safety: args.safety } : {}),
     ...(args.noStream ? { stream: false } : {}),
   });
-  const resolvedModel = await resolveModel({
-    ...(args.model ? { explicit: args.model } : {}),
-    ...(process.env.MODEL ? { envModel: process.env.MODEL } : {}),
-    ...(config.apiKey ? { apiKey: config.apiKey } : {}),
-    baseUrl: config.baseUrl,
-  });
-  if (resolvedModel.source === "detected") {
-    process.stderr.write(
-      `[harness] model ${resolvedModel.model} (auto-detected from /models; pass --model to override)
-`,
-    );
-  }
-  const effectiveConfig: HarnessConfig = { ...config, model: resolvedModel.model };
-  const { provider, notice } = createProvider(effectiveConfig);
-  if (notice) process.stderr.write(`${notice}\n`);
+  const config = setup.config;
+  const provider = setup.provider;
 
   const store = new SessionStore(config.sessionDir);
   const resumed = args.resume ? store.resume(args.resume) : undefined;
@@ -94,7 +81,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
 
   const activeConfig: HarnessConfig = {
-    ...effectiveConfig,
+    ...config,
     safety: { mode: startup.mode, source: startup.source },
   };
   printSafetyBanner(startup.mode, process.stderr);

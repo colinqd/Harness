@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   CHILD_SYSTEM_PROMPT,
   ThreadRuntime,
   formatCost,
-  loadConfig,
   loadPricing,
   costOf,
   renderTask,
@@ -13,11 +13,11 @@ import {
   type TaskInput,
   type ThreadRunner,
 } from "@harness/core";
-import { createProvider } from "./runtime.js";
+import { setupProvider } from "./runtime.js";
 
 export const THREAD_USAGE = [
   "thread commands:",
-  '  harness thread new "<task>"       create and run a thread',
+  '  harness thread new "<task>" [--model <id>] [--cwd <dir>]   create and run a thread',
   '  harness thread send <id> "..."    send a message (wakes a waiting thread)',
   "  harness threads                  list threads, status and cost",
   "  harness thread logs <id>         print the thread JSONL event log",
@@ -25,45 +25,66 @@ export const THREAD_USAGE = [
   "",
 ].join("\n");
 
-export async function runThreadCommand(argv: string[]): Promise<number> {
+export interface ThreadCommandDeps {
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+}
+
+export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps = {}): Promise<number> {
   const [action, ...rest] = argv;
   if (action === undefined || action === "help") {
     process.stdout.write(THREAD_USAGE);
     return action === undefined ? 2 : 0;
   }
 
-  const config = loadConfig();
-  const { provider, notice } = createProvider(config);
-  if (notice) process.stderr.write(`${notice}\n`);
+  const flags = parseThreadFlags(rest);
+  if (flags.error) {
+    process.stderr.write(`error: ${flags.error}\n\n${THREAD_USAGE}`);
+    return 2;
+  }
 
   const runtime = new ThreadRuntime({
-    workspaceRoot: config.workspace,
+    workspaceRoot: resolve(flags.cwd ?? process.cwd()),
     maxConcurrent: concurrencyFromEnv(),
   });
 
   switch (action) {
     case "new": {
-      const goal = rest.join(" ").trim();
+      const goal = flags.words.join(" ").trim();
       if (goal === "") {
         process.stderr.write('error: thread new requires a task, e.g. harness thread new "summarize the repo"\n');
         return 2;
       }
+      const setup = await setupProvider({
+        ...(flags.model ? { model: flags.model } : {}),
+        ...(flags.cwd ? { workspace: flags.cwd } : {}),
+        ...(deps.env ? { env: deps.env } : {}),
+        ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+      });
       const task: TaskInput = {
         goal,
         completionCriteria: ["return one conclusion"],
         boundaries: [],
         prerequisites: [],
       };
-      const thread = runtime.createThread({ title: goal, task, runner: providerRunner(provider, config) });
+      const thread = runtime.createThread({
+        title: goal,
+        task,
+        model: setup.model,
+        runner: providerRunner(setup.provider, setup.config),
+      });
       await runtime.whenIdle();
       const status = runtime.getStatus(thread.id);
       const report = runtime.reportFor(thread.id);
+      const events = runtime.getThread(thread.id).events;
+      const failure = events.find((event) => event.type === "failure");
       process.stdout.write(
         [
           `thread   ${status.id}`,
           `status   ${status.status}`,
           `workspace ${status.workspace}`,
           `log      ${status.eventLogPath}`,
+          ...(failure ? [`error    ${failure.error}`] : []),
           ...(report ? [`report   ${report.conclusion}`, `cost     ${formatCost(status.cost)}`] : []),
           "",
         ].join("\n"),
@@ -71,8 +92,8 @@ export async function runThreadCommand(argv: string[]): Promise<number> {
       return status.status === "failed" ? 1 : 0;
     }
     case "send": {
-      const id = rest[0];
-      const text = rest.slice(1).join(" ").trim();
+      const id = flags.words[0];
+      const text = flags.words.slice(1).join(" ").trim();
       if (!id || text === "") {
         process.stderr.write('error: thread send requires <id> and a message\n');
         return 2;
@@ -82,7 +103,7 @@ export async function runThreadCommand(argv: string[]): Promise<number> {
       return 0;
     }
     case "logs": {
-      const id = rest[0];
+      const id = flags.words[0];
       if (!id) {
         process.stderr.write("error: thread logs requires <id>\n");
         return 2;
@@ -92,7 +113,7 @@ export async function runThreadCommand(argv: string[]): Promise<number> {
       return 0;
     }
     case "cancel": {
-      const id = rest[0];
+      const id = flags.words[0];
       if (!id) {
         process.stderr.write("error: thread cancel requires <id>\n");
         return 2;
@@ -121,6 +142,35 @@ export async function runThreadCommand(argv: string[]): Promise<number> {
       process.stderr.write(`error: unknown thread command: ${action}\n\n${THREAD_USAGE}`);
       return 2;
   }
+}
+
+interface ThreadFlags {
+  words: string[];
+  model?: string;
+  cwd?: string;
+  error?: string;
+}
+
+function parseThreadFlags(argv: string[]): ThreadFlags {
+  const flags: ThreadFlags = { words: [] };
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index]!;
+    const take = (): string | undefined => (token.includes("=") ? token.slice(token.indexOf("=") + 1) : argv[(index += 1)]);
+    if (token === "--model" || token.startsWith("--model=")) {
+      const value = take();
+      if (!value) flags.error = "--model requires a model id";
+      else flags.model = value;
+    } else if (token === "--cwd" || token.startsWith("--cwd=")) {
+      const value = take();
+      if (!value) flags.error = "--cwd requires a path";
+      else flags.cwd = value;
+    } else if (token.startsWith("-")) {
+      flags.error = `unknown option: ${token}`;
+    } else {
+      flags.words.push(token);
+    }
+  }
+  return flags;
 }
 
 function providerRunner(provider: Provider, config: HarnessConfig): ThreadRunner {

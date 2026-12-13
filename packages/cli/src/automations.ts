@@ -10,11 +10,12 @@ import {
   parseDaily,
   parseInterval,
   pidAlive,
+  type Provider,
   readDaemonLock,
   type AutomationSpec,
   type HarnessConfig,
 } from "@harness/core";
-import { createProvider } from "./runtime.js";
+import { setupProvider } from "./runtime.js";
 
 export const AUTO_USAGE = [
   "automation commands:",
@@ -43,6 +44,7 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
   let every: string | undefined;
   let daily: string | undefined;
   let intervalArg: string | undefined;
+  let model: string | undefined;
   for (let index = 0; index < rest.length; index += 1) {
     const token = rest[index]!;
     if (token === "--cwd") cwd = rest[(index += 1)];
@@ -52,13 +54,28 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
     else if (token === "--daily") daily = rest[(index += 1)];
     else if (token === "--interval") intervalArg = rest[(index += 1)];
     else if (token.startsWith("--interval=")) intervalArg = token.slice("--interval=".length);
+    else if (token === "--model") model = rest[(index += 1)];
+    else if (token.startsWith("--model=")) model = token.slice("--model=".length);
     else if (token.startsWith("--daily=")) daily = token.slice("--daily=".length);
     else words.push(token);
   }
 
-  const config = loadConfig({ ...(cwd ? { workspace: cwd } : {}) });
-  const store = new AutomationStore(join(config.workspace, ".harness", "automations.json"));
-  const scheduler = createScheduler(config, store);
+  const baseConfig = loadConfig({ ...(cwd ? { workspace: cwd } : {}) });
+  const store = new AutomationStore(join(baseConfig.workspace, ".harness", "automations.json"));
+  // Automation runs need a real model, so the shared setup runs here too. It costs
+  // one /models probe per process (cached), never per automation.
+  const manager = new Scheduler({
+    store,
+    runtime: new ThreadRuntime({ workspaceRoot: baseConfig.workspace }),
+    config: baseConfig,
+  });
+  const schedulerFor = async (): Promise<Scheduler> => {
+    const setup = await setupProvider({
+      ...(cwd ? { workspace: cwd } : {}),
+      ...(model ? { model } : {}),
+    });
+    return createScheduler(setup.config, store, setup.provider);
+  };
 
   switch (action) {
     case "add": {
@@ -78,12 +95,12 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
         process.stderr.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
         return 2;
       }
-      const record = scheduler.add({ prompt, spec });
+      const record = manager.add({ prompt, spec });
       process.stdout.write(`${record.id}  ${describeSpec(record.spec)}  next ${record.nextRunAt}\n`);
       return 0;
     }
     case "list": {
-      const records = scheduler.list();
+      const records = manager.list();
       if (records.length === 0) {
         process.stdout.write("(no automations)\n");
         return 0;
@@ -111,7 +128,7 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
         process.stderr.write("error: auto remove requires an id\n");
         return 2;
       }
-      const removed = scheduler.remove(id);
+      const removed = manager.remove(id);
       process.stdout.write(removed ? `removed ${id}\n` : `no such automation: ${id}\n`);
       return removed ? 0 : 1;
     }
@@ -122,15 +139,15 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
         process.stderr.write(`error: auto ${action} requires an id\n`);
         return 2;
       }
-      const record = scheduler.setEnabled(id, action === "resume");
+      const record = manager.setEnabled(id, action === "resume");
       process.stdout.write(`${record.id} ${record.enabled ? "enabled" : "paused"}\n`);
       return 0;
     }
     case "daemon": {
       const intervalMs = parseIntervalMs(intervalArg ?? "30s");
       const daemon = new AutomationDaemon({
-        scheduler: createScheduler(config, store),
-        stateDir: join(config.workspace, ".harness"),
+        scheduler: await schedulerFor(),
+        stateDir: join(baseConfig.workspace, ".harness"),
         intervalMs,
       });
       const lock = daemon.start();
@@ -151,7 +168,7 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
       return 0;
     }
     case "status": {
-      const lockPath = join(config.workspace, ".harness", "automations.pid");
+      const lockPath = join(baseConfig.workspace, ".harness", "automations.pid");
       const lock = readDaemonLock(lockPath);
       if (lock && pidAlive(lock.pid)) {
         process.stdout.write(`daemon   running (pid ${lock.pid}, started ${lock.startedAt})\n`);
@@ -160,7 +177,7 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
       } else {
         process.stdout.write("daemon   not running\n");
       }
-      const records = scheduler.list();
+      const records = manager.list();
       if (records.length === 0) {
         process.stdout.write("(no automations)\n");
         return 0;
@@ -181,6 +198,7 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
       return 0;
     }
     case "tick": {
+      const scheduler = await schedulerFor();
       const result = scheduler.tick();
       await scheduler.whenIdle();
       process.stdout.write(
@@ -210,9 +228,7 @@ function parseIntervalMs(value: string): number {
   return ms;
 }
 
-function createScheduler(config: HarnessConfig, store: AutomationStore): Scheduler {
-  const { provider, notice } = createProvider(config);
-  if (notice) process.stderr.write(`${notice}\n`);
+function createScheduler(config: HarnessConfig, store: AutomationStore, provider: Provider): Scheduler {
   return new Scheduler({
     store,
     runtime: new ThreadRuntime({ workspaceRoot: config.workspace }),

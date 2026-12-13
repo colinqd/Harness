@@ -159,6 +159,7 @@ flowchart TD
 ```
 
 - 没有密钥时自动回退 mock，是为了让 `pnpm cli --headless "say hi"` 在全新机器上也能跑通；警告写到 stderr，不污染 stdout。
+- **只有一个工厂**：`packages/cli/src/runtime.ts` 的 `setupProvider()`。`harness`、`harness thread`、`harness crew`、`harness auto` 都走它，解析顺序统一为 `--model` > `MODEL`/`HARNESS_MODEL` > `/models` 自动探测 > `gpt-4o-mini`。线程/船员/自动化把**解析后的真实模型 id** 写进 `thread` 事件与 `provider_usage` 事件；此前线程路径用了 `mock-1` 之类的裸默认值，真模型下会直接 403。管理类子命令（`threads`、`thread logs`、`auto list/status`）不再构造 provider，因此不发 `/models` 请求，也就不会联网。
 - 显式 `--provider openai` 但无密钥也会回退，这是 M0 的便利优先；M1 应改为报错，避免用户以为在用真实模型。
 - 按错误类型重试已实现（见第 4 节）；仍没有多 provider 负载均衡、按预算降级、circuit breaker。
 
