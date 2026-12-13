@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import type { HarnessConfig } from "../config.js";
 import { loadInstructions } from "../instructions/loader.js";
+import type { HookAudit } from "../hooks/types.js";
+import type { HookRunner } from "../hooks/runner.js";
 import { MemoryStore } from "../memory/store.js";
 import type { LoadedInstructions } from "../instructions/types.js";
 import { ContextManager } from "../context/manager.js";
@@ -37,6 +39,8 @@ export interface AgentInstructionOptions {
 }
 
 export interface AgentOptions {
+  /** `.harness/hooks/` runners: prompt context, pre/post tool use. */
+  hooks?: HookRunner;
   config: HarnessConfig;
   provider: Provider;
   tools: ToolRegistry;
@@ -88,6 +92,67 @@ export class Agent {
     return this.options.config;
   }
 
+  private recordHookAudits(audits: HookAudit[]): void {
+    for (const audit of audits) {
+      this.options.session.append({
+        type: "hook_event",
+        hook: audit.hook,
+        event: audit.event,
+        outcome: audit.outcome,
+        ms: audit.ms,
+        ...(audit.reason !== undefined ? { reason: audit.reason } : {}),
+        ...(audit.failOpen !== undefined ? { failOpen: audit.failOpen } : {}),
+      });
+    }
+  }
+
+  private async runPromptHooks(prompt: string): Promise<string[]> {
+    const hooks = this.options.hooks;
+    if (!hooks || hooks.empty) return [];
+    const result = await hooks.userPrompt({
+      prompt,
+      workspace: this.config.workspace,
+      sessionId: this.options.session.id,
+    });
+    this.recordHookAudits(result.audits);
+    return result.contexts;
+  }
+
+  private async runPreToolHooks(
+    tool: string,
+    input: unknown,
+  ): Promise<{ input: unknown; denied?: { hook: string; reason: string } }> {
+    const hooks = this.options.hooks;
+    if (!hooks || hooks.empty) return { input };
+    const result = await hooks.preToolUse({
+      tool,
+      input,
+      workspace: this.config.workspace,
+      sessionId: this.options.session.id,
+    });
+    this.recordHookAudits(result.audits);
+    return { input: result.input, ...(result.denied ? { denied: result.denied } : {}) };
+  }
+
+  private async runPostToolHooks(
+    tool: string,
+    input: unknown,
+    result: ToolResult,
+  ): Promise<{ content: string; isError: boolean }> {
+    const hooks = this.options.hooks;
+    if (!hooks || hooks.empty) return { content: result.content, isError: result.isError === true };
+    const post = await hooks.postToolUse({
+      tool,
+      input,
+      content: result.content,
+      isError: result.isError === true,
+      workspace: this.config.workspace,
+      sessionId: this.options.session.id,
+    });
+    this.recordHookAudits(post.audits);
+    return { content: post.content, isError: post.isError };
+  }
+
   private loadInstructionContext(): LoadedInstructions | undefined {
     return loadInstructionContext({
       workspace: this.config.workspace,
@@ -104,6 +169,7 @@ export class Agent {
     session.append({ type: "user_message", text: input });
     emit({ type: "user", text: input });
 
+    const promptContexts = await this.runPromptHooks(input);
     const instructions = this.loadInstructionContext();
     if (instructions) {
       session.append({
@@ -140,7 +206,11 @@ export class Agent {
         this.lastDropped = fit.droppedMessages;
       }
 
-      const base = instructions ? `${this.config.systemPrompt}\n\n${instructions.text}` : this.config.systemPrompt;
+      const layered = instructions ? `${this.config.systemPrompt}\n\n${instructions.text}` : this.config.systemPrompt;
+      const base =
+        promptContexts.length > 0
+          ? `${layered}\n\n[hook context]\n${promptContexts.join("\n\n")}`
+          : layered;
       const system = fit.summary ? `${base}\n\n[context note] ${fit.summary}` : base;
 
       let completion: CompletionResult;
@@ -220,10 +290,25 @@ export class Agent {
 
         const tool = tools.get(call.name);
         let result: ToolResult;
-        if (!tool) {
+        let callInput = call.input as unknown;
+        let hookDenied: { hook: string; reason: string } | undefined;
+        if (tool) {
+          const pre = await this.runPreToolHooks(call.name, callInput);
+          callInput = pre.input;
+          hookDenied = pre.denied;
+        }
+        if (hookDenied) {
+          session.append({
+            type: "hook_denied",
+            hook: hookDenied.hook,
+            tool: call.name,
+            reason: hookDenied.reason,
+          });
+          result = { content: `hook ${hookDenied.hook} denied ${call.name}: ${hookDenied.reason}`, isError: true };
+        } else if (!tool) {
           result = { content: `unknown tool: ${call.name}`, isError: true };
         } else {
-          const target = summarizeTarget(call.input);
+          const target = summarizeTarget(callInput as Record<string, unknown>);
           session.append({
             type: "permission_asked",
             callId: call.id,
@@ -233,7 +318,7 @@ export class Agent {
           });
           const permission = await permissions.authorize({
             tool,
-            input: call.input,
+            input: callInput,
             workspace: this.config.workspace,
             callId: call.id,
           });
@@ -262,7 +347,7 @@ export class Agent {
             const startedAt = Date.now();
             result = await tools.execute(
               call.name,
-              call.input,
+              callInput,
               {
                 workspace: this.config.workspace,
                 sessionId: session.id,
@@ -275,6 +360,11 @@ export class Agent {
             );
             result.metadata = { ...result.metadata, durationMs: Date.now() - startedAt };
           }
+        }
+
+        if (tool && !hookDenied) {
+          const post = await this.runPostToolHooks(call.name, callInput, result);
+          result = { ...result, content: post.content, isError: post.isError };
         }
 
         session.append({

@@ -217,6 +217,25 @@ export interface ErrorEvent extends SessionEventBase {
   code?: string;
 }
 
+/** A tool call a hook refused; the verdict is as hard as a policy deny. */
+export interface HookDeniedEvent extends SessionEventBase {
+  type: "hook_denied";
+  hook: string;
+  tool: string;
+  reason: string;
+}
+
+/** Every hook run leaves an audit, including the ones that only rewrote input. */
+export interface HookEventRecord extends SessionEventBase {
+  type: "hook_event";
+  hook: string;
+  event: "preToolUse" | "postToolUse" | "userPrompt";
+  outcome: "ok" | "deny" | "error" | "timeout";
+  ms: number;
+  reason?: string;
+  failOpen?: boolean;
+}
+
 export type SessionEvent =
   | SessionStartEvent
   | SafetyModeChangedEvent
@@ -242,7 +261,9 @@ export type SessionEvent =
   | ProviderRetryEvent
   | CompactionEvent
   | TurnEndEvent
-  | ErrorEvent;
+  | ErrorEvent
+  | HookDeniedEvent
+  | HookEventRecord;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 

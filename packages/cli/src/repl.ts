@@ -9,6 +9,7 @@ import {
   type Provider,
   type Session,
   type SessionStore,
+  type HookRunner,
   type ToolDefinition,
 } from "@harness/core";
 import { renderEvent } from "./render.js";
@@ -25,6 +26,7 @@ export interface ReplOptions {
   autoApprove: boolean;
   /** MCP tools (and anything else) registered on top of the built-ins. */
   extraTools?: ToolDefinition<Record<string, unknown>>[];
+  hooks?: HookRunner;
 }
 
 export async function runRepl(options: ReplOptions): Promise<number> {
@@ -78,6 +80,7 @@ export async function runRepl(options: ReplOptions): Promise<number> {
     createAgent({
       config,
       ...(options.extraTools ? { extraTools: options.extraTools } : {}),
+      ...(options.hooks ? { hooks: options.hooks } : {}),
       provider: options.provider,
       session,
       approval,

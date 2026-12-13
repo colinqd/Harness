@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { SessionStore, VERSION, loadMcpTools, type HarnessConfig } from "@harness/core";
+import { HookRunner, SessionStore, VERSION, loadHooks, loadMcpTools, type HarnessConfig } from "@harness/core";
 import { parseArgs, usage } from "./args.js";
 import { runHeadless } from "./headless.js";
 import { runRepl } from "./repl.js";
@@ -133,6 +133,15 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     if (server.status === "failed") process.stderr.write(`[harness] mcp server ${server.name} failed: ${server.error ?? "unknown"}\n`);
   }
   const extraTools = mcp && mcp.tools.length > 0 ? mcp.tools : undefined;
+  const hookSet = await loadHooks(activeConfig.workspace).catch((error: unknown) => {
+    process.stderr.write(`[harness] hooks disabled: ${error instanceof Error ? error.message : String(error)}\n`);
+    return undefined;
+  });
+  const hooks =
+    hookSet && hookSet.hooks.length > 0
+      ? new HookRunner({ hooks: hookSet.hooks, settings: hookSet.settings })
+      : undefined;
+  if (hooks) process.stderr.write(`[harness] ${hooks.count} hook(s) loaded from .harness/hooks\n`);
 
   try {
     if (args.headless !== undefined) {
@@ -143,6 +152,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         prompt: args.headless,
         autoApprove: args.yes,
         ...(extraTools ? { extraTools } : {}),
+      ...(hooks ? { hooks } : {}),
+        ...(hooks ? { hooks } : {}),
       });
     }
 

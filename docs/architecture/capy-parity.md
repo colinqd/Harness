@@ -27,7 +27,9 @@ harness 已经具备 Capy 六层里的**协议与本地执行**：事件日志�
 | UI（threads/pulls/drive 浏览与预览） | ❌ 未做 | 只有 CLI 与 JSONL | 无前端、无预览服务 |
 | 云端机器 / 远程执行 | ❌ 未做 | 无 | 没有传输协议与信任模型 |
 | Slack / Linear 集成 | ❌ 未做 | 无 | 没有 webhook、消息回写与身份映射 |
-| 插件 / hook / MCP | ❌ 未做 | `docs/architecture/extensions.md` 只有设计 | 静态扩展之外未实现 |
+| MCP 客户端 | ✅ 已实现（库 + CLI） | `packages/core/src/mcp/`、`docs/architecture/mcp.md` | 只做 tools；不做 resources/prompts；失败不自动重启 server |
+| Hooks | ✅ 已实现（库 + Agent 循环） | `packages/core/src/hooks/`、`docs/architecture/hooks.md` | 只有 preToolUse/postToolUse/userPrompt；无 CLI 命令、无进程外隔离 |
+| 插件（静态扩展之外） | ❌ 未做 | `docs/architecture/extensions.md` 只有设计 | 没有插件安装/启用通道 |
 
 ## 2. 「部分」具体差在哪
 

@@ -188,13 +188,14 @@ npx --yes pnpm@10.18.3 demo
 | 本地看板：`harness web`（只读、3 秒轮询 JSON、无写入口） | ✅ |
 | 环境自检：`harness doctor`（node/git/key/网关/价格/daemon/worktree/.harness，`--json`） | ✅ |
 | MCP 客户端：stdio + streamable HTTP、`mcp__<server>__<tool>`、前缀权限规则、失败隔离 | ✅ 库 + `harness mcp` |
+| Hooks：`.harness/hooks/` 的 `preToolUse` / `postToolUse` / `userPrompt`、fail-closed、审计 | ✅ 库 + Agent 循环 |
 | 线程工作区：默认 `git worktree`（分支 `harness/<id>`）、`--workspace`、`thread rm` | ✅ |
 | 子代理（L2）：冷启动、深度 3、FIFO 3、失败 Report、artifacts 上报 | ✅ |
 | 队长/船员（L3）：Task/Report/ask/owner、独立线程、事件恢复 | ✅ 库 + `harness crew` |
 | 指令分层（L5）：会话/AGENTS.md/规则/全局、预算截断、技能索引 | ✅ 库 + Agent 循环 + `harness instructions` |
 | 变更门禁（L4）：sha/检查/批准令牌/fast-forward、可插拔远端 | ✅ 本地 + GitHub 适配器（REST v3，fake-fetch 测试） |
 | 自动化（L6）：间隔/每日、文件持久化、重叠跳过、停机补偿、常驻 daemon、服务定义生成 | ✅ 库 + `harness auto` |
-| OS 沙箱 / hook / UI / 云端机器 / Slack·Linear | 🚧 见 [capy-parity](docs/architecture/capy-parity.md) |
+| OS 沙箱 / 插件 / UI / 云端机器 / Slack·Linear | 🚧 见 [capy-parity](docs/architecture/capy-parity.md) |
 
 ## 架构一图
 

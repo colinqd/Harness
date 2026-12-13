@@ -84,7 +84,7 @@ harness mcp list --json          # { servers: [{ name, transport, status, error?
 1. stdio 全链路：initialize → tools/list → tools/call（`echo`/`boom`）；
 2. 外部工具默认 `ask`，`mcp__fake__*` 的 allow 规则生效、deny 规则优先；
 3. 一个 server 启动即退出时只把它标记 `failed`，另一个 server 的工具照常可用；
-4. `slow` 工具触发超时，返回结构化错误且不挂住（用时 < 3s）；
+4. `slow` 工具（60s 后才回答）触发 1s 超时，返回结构化错误且不挂住；断言的是错误码而不是墙钟，避免并行跑测试时因机器负载偶发失败；
 5. http：stub fetch 验 initialize / SSE 的 tools/list / tools/call，并断言第二个请求带上了会话 id；
 6. 命名与解析（`mcp__<server>__<tool>`、`parseMcpToolName`）；
 7. Agent 循环里真正调用 `mcp__fake__echo` 并把结果写进 `tool_result`。

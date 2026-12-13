@@ -130,14 +130,18 @@ describe("mcp client", () => {
     const workspace = createWorkspace();
     try {
       const mcp = await loadMcpTools(workspace.dir, {
-        config: { servers: [stdioServer({ name: "slowpoke", timeoutMs: 300 })] },
+        config: { servers: [stdioServer({ name: "slowpoke", timeoutMs: 1_000 })] },
       });
       loaded.push(mcp);
-      const slow = mcp.tools.find((tool) => tool.name === "mcp__slowpoke__slow")!;
+      const slow = mcp.tools.find((tool) => tool.name === "mcp__slowpoke__slow");
+      expect(slow, "the slowpoke server did not start").toBeDefined();
 
       const started = Date.now();
-      const result = await slow.execute({ delayMs: 5_000 }, {} as never);
-      expect(Date.now() - started).toBeLessThan(3_000);
+      // The fixture answers after 60s: returning at all proves the call did not wait
+      // for it, and the error code proves it came from the timeout path. The elapsed
+      // bound is loose on purpose — a full parallel suite can delay a 1s timer.
+      const result = await slow!.execute({ delayMs: 60_000 }, {} as never);
+      expect(Date.now() - started).toBeLessThan(15_000);
       expect(result.isError).toBe(true);
       expect(result.content).toContain("did not answer");
       expect(result.metadata).toMatchObject({ mcpErrorCode: "mcp_timeout" });

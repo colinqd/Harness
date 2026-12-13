@@ -150,6 +150,7 @@ export * from "./artifacts/index.js";
 
 export * from "./automations/index.js";
 export * from "./mcp/index.js";
+export * from "./hooks/index.js";
 
 export {
   DEFAULT_MODEL,
