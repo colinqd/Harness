@@ -156,4 +156,103 @@ describe("harness doctor", () => {
     expect(body.summary.ok + body.summary.warn + body.summary.fail).toBe(body.checks.length);
     expect(existsSync(join(workspace.dir, ".harness"))).toBe(true);
   });
+it("treats a 403 on /models as a warning, not a dead network", async () => {
+    const forbidden = (async () =>
+      new Response(JSON.stringify({ error: { message: "无权访问 deepseek日卡 分组 (模型列表)" } }), {
+        status: 403,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+
+    const result = await capture(() =>
+      runDoctorCommand(["--json", "--cwd", workspace.dir], {
+        cwd: workspace.dir,
+        env: { OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: "https://gateway.example/v1" } as NodeJS.ProcessEnv,
+        fetchImpl: forbidden,
+      }),
+    );
+
+    expect(result.code).toBe(EXIT.ok);
+    const body = JSON.parse(result.stdout.trim()) as { checks: DoctorCheck[] };
+    const gateway = body.checks.find((check) => check.name === "gateway")!;
+    expect(gateway.status).toBe("warn");
+    expect(gateway.detail).toContain("模型列表不可用");
+    expect(gateway.detail).not.toContain("(模型列表)");
+    expect(gateway.hint).toContain("--model");
+  });
+
+  it("fails when the gateway cannot be reached at all", async () => {
+    const offline = (async () => {
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+
+    const result = await capture(() =>
+      runDoctorCommand(["--json", "--cwd", workspace.dir], {
+        cwd: workspace.dir,
+        env: { OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: "https://gateway.example/v1" } as NodeJS.ProcessEnv,
+        fetchImpl: offline,
+      }),
+    );
+
+    expect(result.code).toBe(EXIT.environment);
+    const body = JSON.parse(result.stdout.trim()) as { checks: DoctorCheck[] };
+    const gateway = body.checks.find((check) => check.name === "gateway")!;
+    expect(gateway.status).toBe("fail");
+    expect(gateway.detail).toContain("cannot reach");
+    expect(gateway.hint).toContain("OPENAI_BASE_URL");
+  });
+
+  it("proves a named model with one 1-token completion", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const chatty = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), body: JSON.parse(String(init?.body ?? "{}")) as unknown });
+      return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "ok" } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const result = await capture(() =>
+      runDoctorCommand(["--json", "--cwd", workspace.dir, "--model", "deepseek-ai/deepseek-v4.1-flash"], {
+        cwd: workspace.dir,
+        env: { OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: "https://gateway.example/v1" } as NodeJS.ProcessEnv,
+        fetchImpl: chatty,
+      }),
+    );
+
+    expect(result.code).toBe(EXIT.ok);
+    const body = JSON.parse(result.stdout.trim()) as { checks: DoctorCheck[] };
+    const gateway = body.checks.find((check) => check.name === "gateway")!;
+    expect(gateway.status).toBe("ok");
+    expect(gateway.detail).toContain("deepseek-ai/deepseek-v4.1-flash");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("https://gateway.example/v1/chat/completions");
+    expect(calls[0]!.body).toMatchObject({
+      model: "deepseek-ai/deepseek-v4.1-flash",
+      max_tokens: 1,
+      stream: false,
+    });
+  });
+
+  it("fails a chat probe the token may not use and points at harness models", async () => {
+    const forbidden = (async () =>
+      new Response(JSON.stringify({ error: { message: "该令牌无权访问模型" } }), {
+        status: 403,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+
+    const result = await capture(() =>
+      runDoctorCommand(["--json", "--cwd", workspace.dir, "--model", "gpt-4o-mini"], {
+        cwd: workspace.dir,
+        env: { OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: "https://gateway.example/v1" } as NodeJS.ProcessEnv,
+        fetchImpl: forbidden,
+      }),
+    );
+
+    expect(result.code).toBe(EXIT.environment);
+    const body = JSON.parse(result.stdout.trim()) as { checks: DoctorCheck[] };
+    const gateway = body.checks.find((check) => check.name === "gateway")!;
+    expect(gateway.status).toBe("fail");
+    expect(gateway.detail).toContain("HTTP 403");
+    expect(gateway.hint).toContain("harness models");
+  });
 });

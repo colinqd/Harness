@@ -13,7 +13,7 @@ import {
 import { EXIT, hasJsonFlag, writeJsonLine } from "./exit.js";
 
 export const DOCTOR_USAGE = [
-  "usage: harness doctor [--json] [--cwd <dir>]",
+  "usage: harness doctor [--json] [--cwd <dir>] [--model <id>]",
   "",
   "  Checks this machine and prints one line per item: ok / warn / fail plus what",
   "  to do about it. Nothing is changed outside .harness and a temp directory.",
@@ -40,6 +40,8 @@ export interface DoctorDeps {
   runGit?: (args: string[], cwd: string) => { ok: boolean; output: string };
   /** Test seam: skips the temp-repository worktree probe when false. */
   probeWorktree?: boolean;
+  /** Model to prove with a real 1-token completion instead of listing /models. */
+  model?: string;
 }
 
 const MIN_NODE = [22, 12] as const;
@@ -47,6 +49,7 @@ const MIN_NODE = [22, 12] as const;
 export async function runDoctorCommand(argv: string[], deps: DoctorDeps = {}): Promise<number> {
   const json = hasJsonFlag(argv);
   let cwd = deps.cwd ?? process.cwd();
+  let model = deps.model ?? (deps.env ?? process.env).MODEL;
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
     if (token === "--json") continue;
@@ -63,11 +66,20 @@ export async function runDoctorCommand(argv: string[], deps: DoctorDeps = {}): P
       cwd = value;
       continue;
     }
+    if (token === "--model" || token.startsWith("--model=")) {
+      const value = token.includes("=") ? token.slice(token.indexOf("=") + 1) : argv[(index += 1)];
+      if (!value) {
+        process.stderr.write(`error: --model requires a model id\n\n${DOCTOR_USAGE}`);
+        return EXIT.usage;
+      }
+      model = value;
+      continue;
+    }
     process.stderr.write(`error: unknown option ${token}\n\n${DOCTOR_USAGE}`);
     return EXIT.usage;
   }
 
-  const checks = await diagnose({ ...deps, cwd });
+  const checks = await diagnose({ ...deps, cwd, ...(model ? { model } : {}) });
   const summary = {
     ok: checks.filter((check) => check.status === "ok").length,
     warn: checks.filter((check) => check.status === "warn").length,
@@ -101,8 +113,8 @@ export async function diagnose(deps: DoctorDeps = {}): Promise<DoctorCheck[]> {
   checks.push(checkNode(deps.nodeVersion ?? process.versions.node));
   checks.push(checkGit(run, workspace));
   checks.push(checkKey(env));
-  checks.push(await checkGateway(env, deps.fetchImpl));
-  checks.push(checkPrice(env, workspace));
+  checks.push(await checkGateway(env, deps.fetchImpl, deps.model));
+  checks.push(checkPrice(env, workspace, deps.model));
   checks.push(checkDaemon(workspace));
   checks.push(checkWorktree(run, deps.probeWorktree ?? true));
   checks.push(checkWritable(workspace));
@@ -162,7 +174,11 @@ function checkKey(env: NodeJS.ProcessEnv): DoctorCheck {
   return { name: "api-key", status: "ok", detail: "OPENAI_API_KEY is set" };
 }
 
-async function checkGateway(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch | undefined): Promise<DoctorCheck> {
+async function checkGateway(
+  env: NodeJS.ProcessEnv,
+  fetchImpl: typeof fetch | undefined,
+  explicitModel: string | undefined,
+): Promise<DoctorCheck> {
   const key = env.OPENAI_API_KEY;
   if (key === undefined || key.trim() === "") {
     return { name: "gateway", status: "warn", detail: "skipped: no key to test with" };
@@ -170,26 +186,143 @@ async function checkGateway(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch | un
   if (env.HARNESS_FORCE_MOCK === "1") {
     return { name: "gateway", status: "warn", detail: "skipped: HARNESS_FORCE_MOCK=1 never goes online" };
   }
-  const baseUrl = env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
+  const baseUrl = (env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, "");
+  const model = explicitModel?.trim();
+
+  // With a model, prove the thing that matters: one real (1-token) completion.
+  if (model) {
+    const probe = await probeChat(baseUrl, key, model, fetchImpl);
+    if (probe.kind === "network") {
+      return {
+        name: "gateway",
+        status: "fail",
+        detail: `cannot reach ${baseUrl}: ${probe.message}`,
+        hint: "check OPENAI_BASE_URL and the network; nothing else can be verified without a reachable gateway",
+      };
+    }
+    if (probe.status === 401 || probe.status === 403) {
+      return {
+        name: "gateway",
+        status: "fail",
+        detail: `${baseUrl} refused a 1-token completion for ${model} (HTTP ${probe.status})`,
+        hint: `run \`harness models\` to see which ids this token may use, then pass --model <id> (or MODEL=…)`,
+      };
+    }
+    if (probe.status < 200 || probe.status >= 300) {
+      return {
+        name: "gateway",
+        status: "fail",
+        detail: `${model} answered HTTP ${probe.status}: ${probe.message}`,
+        hint: "a reachable gateway that cannot complete a request will fail every run",
+      };
+    }
+    return {
+      name: "gateway",
+      status: "ok",
+      detail: `${baseUrl} completed a 1-token request for ${model}`,
+    };
+  }
+
+  let models: string[];
   try {
-    const models = await listRemoteModels({
+    models = await listRemoteModels({
       apiKey: key,
       baseUrl,
       ...(fetchImpl ? { fetchImpl } : {}),
     });
-    return { name: "gateway", status: "ok", detail: `${baseUrl} answered with ${models.length} model(s)` };
   } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === "model_forbidden" || code === "model_list_empty") {
+      return {
+        name: "gateway",
+        status: "warn",
+        detail: `模型列表不可用：${baseUrl} 拒绝或没有返回模型（HTTP ${probeStatus(error) ?? "?"}）`,
+        hint: "令牌可能仍能对话，但列不出模型：用 --model <id> 指定已知模型，或先跑 harness models",
+      };
+    }
+    if (code === "model_list_failed") {
+      const status = probeStatus(error);
+      if (status === 401 || status === 403) {
+        return {
+          name: "gateway",
+          status: "warn",
+          detail: `模型列表不可用：${baseUrl} 拒绝列出模型（HTTP ${status}）`,
+          hint: "令牌可能仍能对话：用 --model <id> 指定已知模型，或跑 harness models 看权限分组",
+        };
+      }
+      return {
+        name: "gateway",
+        status: "fail",
+        detail: `${baseUrl} 拒绝了模型列表请求（HTTP ${status ?? "?"}）`,
+        hint: "a reachable gateway should answer /models; check the base URL and the token",
+      };
+    }
     return {
       name: "gateway",
       status: "fail",
-      detail: `${baseUrl}: ${error instanceof Error ? error.message : String(error)}`,
-      hint: "check OPENAI_BASE_URL, the network and whether the token may list models (run `harness models`)",
+      detail: `cannot reach ${baseUrl}: ${error instanceof Error ? error.message : String(error)}`,
+      hint: "check OPENAI_BASE_URL and the network; nothing else can be verified without a reachable gateway",
     };
+  }
+
+  const pricing = loadPricing(process.cwd());
+  const priced = models.filter((id) => pricing.priceFor(id) !== undefined).length;
+  return {
+    name: "gateway",
+    status: "ok",
+    detail:
+      `${baseUrl} listed ${models.length} model(s); ${priced} of them have a price entry` +
+      (priced === models.length
+        ? ""
+        : ` (${models.length - priced} would show \"unknown\" cost — add them to .harness/pricing.json)`),
+  };
+}
+
+/** A 403 on /models is a permission fact, not a broken network, so the caller decides. */
+function probeStatus(error: unknown): number | undefined {
+  const message = error instanceof Error ? error.message : String(error);
+  const match = /HTTP (\d{3})/.exec(message);
+  return match ? Number(match[1]) : undefined;
+}
+
+interface ChatProbe {
+  kind: "response" | "network";
+  status: number;
+  message: string;
+}
+
+async function probeChat(
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+  fetchImpl: typeof fetch | undefined,
+): Promise<ChatProbe> {
+  const impl = fetchImpl ?? globalThis.fetch;
+  try {
+    const response = await impl(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "user", content: "ping" }],
+        max_tokens: 1,
+        stream: false,
+      }),
+    });
+    const text = await response.text();
+    return { kind: "response", status: response.status, message: oneLine(text).slice(0, 200) };
+  } catch (error) {
+    return { kind: "network", status: 0, message: error instanceof Error ? error.message : String(error) };
   }
 }
 
-function checkPrice(env: NodeJS.ProcessEnv, workspace: string): DoctorCheck {
-  const config = loadConfig({ workspace }, env);
+/** Error bodies are multi-line JSON soup; doctor lines stay one line. */
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function checkPrice(env: NodeJS.ProcessEnv, workspace: string, model?: string): DoctorCheck {
+  const config = loadConfig({ workspace, ...(model ? { model } : {}) }, env);
   const pricing = loadPricing(workspace);
   const price = pricing.priceFor(config.model);
   if (!price) {
