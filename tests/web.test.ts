@@ -124,16 +124,17 @@ describe("harness web (read-only board)", () => {
     }
   });
 
-  it("refuses every write with 405 and has no file routes", async () => {
+  it("refuses every write with 403 and has no file routes", async () => {
     const fixture = createFixture();
     try {
       const board = await start(fixture);
       for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
         const response = await fetch(`${board.url}/api/threads`, { method });
-        expect(response.status).toBe(405);
+        expect(response.status).toBe(403);
         expect(response.headers.get("allow")).toBe("GET, HEAD");
         const body = (await response.json()) as { error: string };
         expect(body.error).toContain("read-only");
+        expect(body.error).toContain("--allow-write");
       }
 
       const traversal = await fetch(`${board.url}/etc/passwd`);

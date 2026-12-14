@@ -130,6 +130,12 @@ export interface ProviderUsageEvent extends ThreadEventBase {
   cost?: ThreadCost;
 }
 
+export interface ThreadCancelledEvent extends ThreadEventBase {
+  type: "thread_cancelled";
+  by: "user" | "web" | "parent";
+  reason?: string;
+}
+
 export interface ArchivedEvent extends ThreadEventBase {
   type: "archived";
   reason?: string;
@@ -154,6 +160,7 @@ export type ThreadEvent =
   | AskAnsweredEvent
   | AskEscalatedEvent
   | ProviderUsageEvent
+  | ThreadCancelledEvent
   | ArchivedEvent;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -183,6 +190,7 @@ const EVENT_TYPES = new Set<string>([
   "ask_answered",
   "ask_escalated",
   "provider_usage",
+  "thread_cancelled",
   "archived",
 ]);
 

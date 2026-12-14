@@ -122,6 +122,7 @@ export class Thread {
           status = "idle";
           break;
         case "failure":
+        case "thread_cancelled":
           status = "failed";
           break;
         case "archived":

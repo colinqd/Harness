@@ -1,4 +1,5 @@
 import type { ActivityEntry, AutomationRow, BoardOverview, ThreadDetail, ThreadRow, TimelineEntry } from "./board.js";
+import type { OpenAsk } from "./actions.js";
 
 const STYLE = `
 :root { color-scheme: light dark; --bg: #10131a; --panel: #171b24; --line: #262c3a; --text: #d7dce6; --dim: #8892a4; --accent: #7aa2f7; }
@@ -28,6 +29,21 @@ th { color: var(--dim); font-weight: 500; font-size: 12px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
 .empty { color: var(--dim); padding: 6px 0; }
 footer { margin-top: 24px; color: var(--dim); font-size: 12px; }
+.asks { display: grid; gap: 10px; }
+.ask { border: 1px solid var(--line); border-left: 4px solid #7dcfff; border-radius: 6px; padding: 10px 12px; background: var(--panel); }
+.ask h3 { margin: 0 0 6px; font-size: 14px; }
+.ask .context { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); margin-bottom: 8px; }
+.ask .options { display: grid; gap: 6px; }
+.ask button { text-align: left; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: #1e2430; color: var(--text); cursor: pointer; font: inherit; }
+.ask button:hover { border-color: var(--accent); }
+.ask button.recommended { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.ask button .does { display: block; color: var(--dim); font-size: 12px; }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.controls input[type=text] { flex: 1 1 320px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: #1e2430; color: var(--text); font: inherit; }
+.controls button { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: #1e2430; color: var(--text); font: inherit; cursor: pointer; }
+.controls button:hover { border-color: var(--accent); }
+.controls button.danger { border-color: #f7768e; color: #f7768e; }
+.action-error { color: #f7768e; }
 `;
 
 const CLIENT = `
@@ -41,7 +57,7 @@ async function refresh() {
       const row = el('tr');
       const title = el('td');
       const link = el('a', '', thread.title);
-      link.href = '/t/' + encodeURIComponent(thread.id);
+      link.href = '/t/' + encodeURIComponent(thread.id) + location.search;
       title.append(link, el('div', 'muted', thread.id));
       row.append(title, el('td', 'status-' + thread.status, thread.status), el('td', '', thread.model), el('td', '', thread.costText), el('td', '', thread.updatedAt));
       return row;
@@ -61,6 +77,48 @@ const THREAD_CLIENT = `
 const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
 const status = document.getElementById('live');
 const id = document.body.dataset.thread;
+const token = new URLSearchParams(location.search).get('token') || '';
+const writable = document.body.dataset.writable === 'true' && token !== '';
+
+async function post(action, body) {
+  const target = '/api/threads/' + encodeURIComponent(id) + '/' + action;
+  const response = await fetch(target, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-harness-token': token },
+    body: JSON.stringify(body || {}),
+  });
+  const data = await response.json().catch(() => ({ error: 'unreadable response' }));
+  if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+  return data;
+}
+
+function askCard(ask) {
+  const card = el('div', 'ask');
+  card.append(el('h3', '', ask.title), el('div', 'context', ask.context));
+  const options = el('div', 'options');
+  ask.options.forEach((option, index) => {
+    const label = typeof option === 'string' ? option : option.label;
+    const button = el('button', index === ask.recommended ? 'recommended' : '');
+    button.append(document.createTextNode(label + (index === ask.recommended ? '  ★ recommended' : '')));
+    if (option && typeof option === 'object' && option.does) button.append(el('span', 'does', option.does));
+    button.onclick = () => send('decision', { askId: ask.askId, answer: label });
+    options.append(button);
+  });
+  card.append(options);
+  return card;
+}
+
+function send(action, body) {
+  const note = document.getElementById('action-note');
+  if (note) { note.className = 'muted'; note.textContent = 'sending…'; }
+  post(action, body).then((data) => {
+    if (note) { note.className = 'muted'; note.textContent = action + ' ok · ' + (data.detail || data.thread.status) + ' · ' + new Date().toLocaleTimeString(); }
+    return refresh();
+  }).catch((error) => {
+    if (note) { note.className = 'action-error'; note.textContent = action + ' failed: ' + error.message; }
+  });
+}
+
 async function refresh() {
   try {
     const detail = await (await fetch('/api/threads/' + encodeURIComponent(id), { cache: 'no-store' })).json();
@@ -70,11 +128,30 @@ async function refresh() {
       row.append(el('time', '', event.at), el('span', 'type', event.type), el('span', 'text', event.summary));
       return row;
     }));
+    const asks = document.getElementById('asks');
+    if (asks) {
+      asks.replaceChildren(...(detail.asks || []).map(askCard));
+      const empty = document.getElementById('asks-empty');
+      if (empty) empty.hidden = (detail.asks || []).length > 0;
+    }
+    const cancel = document.getElementById('cancel');
+    if (cancel) cancel.hidden = !writable || !(detail.thread.status === 'working' || detail.thread.status === 'waiting');
     if (status) status.textContent = 'live · ' + new Date().toLocaleTimeString();
   } catch (error) {
     if (status) status.textContent = 'refresh failed: ' + error.message;
   }
 }
+
+const cancelButton = document.getElementById('cancel');
+if (cancelButton) cancelButton.onclick = () => send('cancel', {});
+const sendButton = document.getElementById('send');
+if (sendButton) sendButton.onclick = () => {
+  const input = document.getElementById('message');
+  if (!input || input.value.trim() === '') return;
+  const text = input.value;
+  input.value = '';
+  send('message', { text });
+};
 refresh().catch(() => {});
 setInterval(() => { refresh().catch(() => {}); }, 3000);
 `;
@@ -88,7 +165,10 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export function renderOverviewPage(data: BoardOverview, meta: { host: string; port: number }): string {
+export function renderOverviewPage(
+  data: BoardOverview,
+  meta: { host: string; port: number; writable?: boolean },
+): string {
   const rows = data.threads
     .map(
       (thread) => `<tr>
@@ -101,10 +181,12 @@ export function renderOverviewPage(data: BoardOverview, meta: { host: string; po
     )
     .join("\n");
 
+  const mode = meta.writable === true ? "read + write (token required)" : "read-only";
+
   return page(
     "harness board",
     `<h1>harness board</h1>
-<div class="muted">read-only · ${escapeHtml(meta.host)}:${meta.port} · total <span id="total">${escapeHtml(data.total.text)}</span> · <span id="live">starting</span></div>
+<div class="muted">${escapeHtml(mode)} · ${escapeHtml(meta.host)}:${meta.port} · total <span id="total">${escapeHtml(data.total.text)}</span> · <span id="live">starting</span></div>
 
 <h2>threads</h2>
 <div class="panel"><table>
@@ -120,24 +202,52 @@ ${rows || `<tr><td colspan="5" class="empty">no threads in ${escapeHtml(meta.hos
 <section><h2>automation runs</h2><div class="panel">${renderActivity(data.activity.automation)}</div></section>
 </div>
 
-<footer>read-only: every non-GET request is 405, no file routes, every log line is escaped. polling every 3s.</footer>`,
+<footer>${escapeHtml(mode)}: no file routes, every log line is escaped, polling every 3s.${
+      meta.writable === true
+        ? " Writes need the one-time token from the URL; each one is recorded in .harness/web-actions.jsonl."
+        : " Every non-GET request answers 403."
+    }</footer>`,
     { script: CLIENT },
   );
 }
 
-export function renderThreadPage(detail: ThreadDetail, meta: { host: string; port: number }): string {
+export function renderThreadPage(
+  detail: ThreadDetail,
+  meta: { host: string; port: number; writable?: boolean },
+): string {
   const thread = detail.thread;
+  const writable = meta.writable === true;
+  const cancelVisible = writable && (thread.status === "working" || thread.status === "waiting");
+  const tokenFromUrl = meta.writable === true ? "?token=…" : "";
   return page(
     `${thread.title} · harness board`,
     `<h1>${escapeHtml(thread.title)}</h1>
-<div class="muted"><a href="/">← all threads</a> · ${escapeHtml(thread.id)} · <span class="status-${escapeHtml(thread.status)}">${escapeHtml(thread.status)}</span> · ${escapeHtml(thread.model)} · ${escapeHtml(thread.costText)} · ${escapeHtml(meta.host)}:${meta.port} · <span id="live">starting</span></div>
+<div class="muted"><a href="/${tokenFromUrl}">← all threads</a> · ${escapeHtml(thread.id)} · <span class="status-${escapeHtml(thread.status)}">${escapeHtml(thread.status)}</span> · ${escapeHtml(thread.model)} · ${escapeHtml(thread.costText)} · ${escapeHtml(meta.host)}:${meta.port} · <span id="live">starting</span></div>
+
+${
+  writable
+    ? `<div class="controls">
+  <button id="cancel" class="danger"${cancelVisible ? "" : " hidden"}>cancel thread</button>
+  <input id="message" type="text" placeholder="send a message to this thread (wakes it)">
+  <button id="send">send</button>
+  <span id="action-note" class="muted"></span>
+</div>`
+    : `<div class="muted" style="margin-top:10px">read-only: restart with --allow-write to cancel, message or answer asks.</div>`
+}
+
+<h2>asks</h2>
+<div class="asks" id="asks">${detail.asks.map(renderAsk).join("\n")}</div>
+${detail.asks.length === 0 ? '<div class="empty" id="asks-empty">no open asks</div>' : ""}
 
 <h2>timeline</h2>
 <div class="timeline" id="timeline">
 ${detail.events.map(renderTimelineEntry).join("\n")}
 </div>
 ${detail.events.length === 0 ? '<div class="empty">no events yet</div>' : ""}`,
-    { script: THREAD_CLIENT, bodyAttributes: `data-thread="${escapeHtml(thread.id)}"` },
+    {
+      script: THREAD_CLIENT,
+      bodyAttributes: `data-thread="${escapeHtml(thread.id)}" data-writable="${writable ? "true" : "false"}"`,
+    },
   );
 }
 
@@ -147,6 +257,18 @@ export function renderNotFoundPage(path: string): string {
     `<h1>404</h1><div class="panel">no such page: ${escapeHtml(path)}</div><div class="muted" style="margin-top:12px"><a href="/">← all threads</a></div>`,
     {},
   );
+}
+
+function renderAsk(ask: OpenAsk): string {
+  const options = ask.options
+    .map(
+      (option, index) =>
+        `<button class="${index === ask.recommended ? "recommended" : ""}" data-ask="${escapeHtml(ask.askId)}" data-answer="${escapeHtml(
+          option,
+        )}">${escapeHtml(option)}${index === ask.recommended ? "  ★ recommended" : ""}</button>`,
+    )
+    .join("");
+  return `<div class="ask"><h3>${escapeHtml(ask.title)}</h3><div class="context">${escapeHtml(ask.context)}</div><div class="options">${options}</div></div>`;
 }
 
 function renderTimelineEntry(event: TimelineEntry): string {

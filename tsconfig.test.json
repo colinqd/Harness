@@ -16,7 +16,9 @@
       "@harness/cli/models": ["./packages/cli/src/models.ts"],
       "@harness/cli/skills": ["./packages/cli/src/skills.ts"],
       "@harness/cli/plugins": ["./packages/cli/src/plugins.ts"],
-      "@harness/cli/init": ["./packages/cli/src/init.ts"]
+      "@harness/cli/init": ["./packages/cli/src/init.ts"],
+      "@harness/cli/web/server": ["./packages/cli/src/web/server.ts"],
+      "@harness/cli/web/actions": ["./packages/cli/src/web/actions.ts"]
     }
   },
   "include": ["tests/**/*.ts", "scripts/**/*.ts", "packages/*/src/**/*.ts", "vitest.config.ts"]

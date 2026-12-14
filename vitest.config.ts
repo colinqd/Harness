@@ -18,6 +18,7 @@ export default defineConfig({
       "@harness/cli/runtime": fileURLToPath(new URL("./packages/cli/src/runtime.ts", import.meta.url)),
       "@harness/cli/web/server": fileURLToPath(new URL("./packages/cli/src/web/server.ts", import.meta.url)),
       "@harness/cli/web/board": fileURLToPath(new URL("./packages/cli/src/web/board.ts", import.meta.url)),
+      "@harness/cli/web/actions": fileURLToPath(new URL("./packages/cli/src/web/actions.ts", import.meta.url)),
       "@harness/cli/web": fileURLToPath(new URL("./packages/cli/src/web.ts", import.meta.url)),
       "@harness/cli/exit": fileURLToPath(new URL("./packages/cli/src/exit.ts", import.meta.url)),
       "@harness/cli/doctor": fileURLToPath(new URL("./packages/cli/src/doctor.ts", import.meta.url)),

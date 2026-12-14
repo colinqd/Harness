@@ -15,6 +15,9 @@ import {
   type ThreadEvent,
   type ThreadInfo,
 } from "@harness/core";
+import { sessionRoot, threadRoot } from "./paths.js";
+import type { OpenAsk } from "./actions.js";
+import { readOpenAsks } from "./actions.js";
 
 /** One row of the thread table; the JSON API and the HTML page use the same shape. */
 export interface ThreadRow {
@@ -71,17 +74,13 @@ export interface BoardOverview {
 export interface ThreadDetail {
   thread: ThreadRow;
   events: TimelineEntry[];
+  /** Asks no decision has settled yet; the page renders one card each. */
+  asks: OpenAsk[];
 }
 
 const SUMMARY_LIMIT = 240;
 
-export function threadRoot(workspace: string): string {
-  return join(workspace, ".harness", "threads");
-}
-
-export function sessionRoot(workspace: string): string {
-  return join(workspace, ".harness", "sessions");
-}
+export { threadRoot, sessionRoot } from "./paths.js";
 
 export function readThreads(workspace: string): ThreadRow[] {
   const infos = new ThreadStore(threadRoot(workspace)).list();
@@ -118,7 +117,7 @@ export function readThreadDetail(workspace: string, id: string): ThreadDetail | 
   const threads = readThreads(workspace);
   const row = threads.find((thread) => thread.id === id);
   if (!row) return undefined;
-  return { thread: row, events: readTimeline(workspace, row) };
+  return { thread: row, events: readTimeline(workspace, row), asks: readOpenAsks(workspace, row.id) };
 }
 
 /** Thread events plus the session events of every session that ran in this thread's workspace. */
@@ -305,6 +304,8 @@ function threadSummary(event: ThreadEvent): string {
       return `answered: ${event.answer}`;
     case "ask_escalated":
       return "escalated to a person";
+    case "thread_cancelled":
+      return `cancelled by ${event.by}${event.reason ? `: ${event.reason}` : ""}`;
     case "provider_usage":
       return `${event.model}: ${event.usage.inputTokens} in / ${event.usage.outputTokens} out`;
     case "archived":
