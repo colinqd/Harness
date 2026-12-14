@@ -52,7 +52,7 @@ harness --headless "word count of README.md"
 ## 2. 安装与第一次运行
 
 ```bash
-git clone https://github.com/colinqd/harness.git
+git clone https://github.com/colinqd/MyHarness.git
 cd harness
 pnpm install
 pnpm build
