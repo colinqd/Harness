@@ -138,7 +138,6 @@ describe("memory as an instruction layer", () => {
 async function smuggle(run: () => Promise<number>): Promise<{ code: number; output: string }> {
   const chunks: string[] = [];
   const write = process.stdout.write.bind(process.stdout);
-  // @ts-expect-error - test-only stub of the stream writer
   process.stdout.write = (chunk: string) => {
     chunks.push(String(chunk));
     return true;
