@@ -5,6 +5,7 @@ import { Agent } from "../agent/agent.js";
 import type { HarnessConfig } from "../config.js";
 import { costOf, loadPricing, type PriceTable } from "../pricing.js";
 import { PermissionEngine } from "../permissions/engine.js";
+import { JsonlAuditSink } from "../permissions/audit.js";
 import { createSafetyPolicy } from "../permissions/safety.js";
 import { loadToolRules } from "../permissions/rules.js";
 import { SessionStore, type Session } from "../session/store.js";
@@ -27,6 +28,8 @@ export interface SubagentPoolOptions {
   sessionStore?: SessionStore;
   /** Defaults to the workspace price table (.harness/pricing.json plus builtin). */
   pricing?: PriceTable;
+  /** Shared sink keeps child/crew audit records in the durable root workspace. */
+  auditSink?: JsonlAuditSink;
   maxConcurrent?: number;
   maxDepth?: number;
 }
@@ -80,6 +83,7 @@ export class SubagentPool {
   private readonly pricing: PriceTable;
   private readonly sessions: SessionStore;
   private readonly maxConcurrent: number;
+  private readonly auditSink: JsonlAuditSink;
   private readonly queue: SubagentJob[] = [];
   private active = 0;
 
@@ -88,6 +92,7 @@ export class SubagentPool {
     this.provider = options.provider;
     this.pricing = options.pricing ?? loadPricing(options.config.workspace);
     this.sessions = options.sessionStore ?? new SessionStore(options.config.sessionDir);
+    this.auditSink = options.auditSink ?? new JsonlAuditSink(options.config.workspace);
     this.maxConcurrent = normalizeLimit(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT, "concurrency");
     this.maxDepth = normalizeLimit(options.maxDepth ?? DEFAULT_MAX_DEPTH, "depth");
   }
@@ -197,6 +202,7 @@ export class SubagentPool {
       );
       const permissions = new PermissionEngine({
         policy: createSafetyPolicy({ mode: this.config.safety.mode, rules: loadToolRules(this.config.workspace) }),
+        onAudit: (record) => this.auditSink.append(record),
       });
       const childConfig: HarnessConfig = {
         ...this.config,
