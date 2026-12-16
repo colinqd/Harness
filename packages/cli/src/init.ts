@@ -35,7 +35,14 @@ export function initFiles(): InitFile[] {
   return [
     {
       path: ".harness/config.json",
-      content: `${JSON.stringify({ safety: { mode: "standard" } }, null, 2)}\n`,
+      content: `{
+  "$comment": "allowedTools lists exact tool names that unattended runs (crews, automations) may use without asking. Keep it empty by default and add only what you decided to allow; spawn_subagent, for example, lets a crew delegate work with nobody present, so it belongs here only with cost and concurrency limits.",
+  "safety": {
+    "mode": "standard"
+  },
+  "allowedTools": []
+}
+`,
     },
     {
       path: ".harness/pricing.json",

@@ -144,7 +144,12 @@ export function createAgent(options: CreateAgentOptions): Agent {
   for (const tool of options.extraTools ?? []) tools.register(tool);
   const approval: ApprovalHandler | undefined =
     options.approval ??
-    autoApprover(options.config.approvalPolicy, options.config.safety.mode, options.config.allowedCommands) ??
+    autoApprover(
+      options.config.approvalPolicy,
+      options.config.safety.mode,
+      options.config.allowedCommands,
+      options.config.allowedTools,
+    ) ??
     (options.autoApprove ? async () => true : undefined);
   const auditSink = new JsonlAuditSink(options.config.workspace);
   const permissions = new PermissionEngine({

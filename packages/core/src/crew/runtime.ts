@@ -6,6 +6,7 @@ import { HarnessError } from "../errors.js";
 import { PermissionEngine } from "../permissions/engine.js";
 import { JsonlAuditSink } from "../permissions/audit.js";
 import { autoApprover, NO_APPROVER_HINT } from "../permissions/approval.js";
+import { checkAllowedTools, isExternalToolName } from "../permissions/allowed-tools.js";
 import { createSafetyPolicy } from "../permissions/safety.js";
 import { loadToolRules } from "../permissions/rules.js";
 import type { SessionEventInput } from "../session/event-log.js";
@@ -425,7 +426,13 @@ export class CrewRuntime {
     tools.register(createSpawnCrewThreadTool({ crew: this, parentSession: session, crewDepth: 1 }));
     tools.register(createReportArtifactTool((artifact) => record.artifacts.push(artifact)));
     tools.register(createRaiseAskTool((ask) => record.asks.push(this.withExpiry(ask))));
-    const approver = autoApprover(this.config.approvalPolicy, config.safety.mode, this.config.allowedCommands);
+    warnUnknownAllowedTools(this.config.allowedTools, tools.list().map((tool) => tool.name));
+    const approver = autoApprover(
+      this.config.approvalPolicy,
+      config.safety.mode,
+      this.config.allowedCommands,
+      this.config.allowedTools,
+    );
     const permissions = new PermissionEngine({
       policy: createSafetyPolicy({ mode: config.safety.mode, rules: loadToolRules(config.workspace) }),
       ...(approver ? { approval: approver } : {}),
@@ -577,6 +584,15 @@ function failureReport(
 
 function usageCost(usage: Usage | undefined, model: string, pricing: PriceTable): CrewCost {
   return costOf(usage, model, pricing);
+}
+
+/** A typo in allowedTools is a silent hole: warn, keep asking for approval. */
+function warnUnknownAllowedTools(allowed: readonly string[], known: readonly string[]): void {
+  const external = allowed.filter((name) => isExternalToolName(name));
+  const unknown = checkAllowedTools(allowed, [...known, ...external]);
+  if (unknown.length > 0) {
+    process.emitWarning(`allowedTools lists unknown tool(s): ${unknown.join(", ")} — those calls still need approval`);
+  }
 }
 
 function normalizeDepth(value: number): number {

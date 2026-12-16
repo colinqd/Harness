@@ -201,7 +201,12 @@ export class SubagentPool {
           depth: options.parentDepth + 1,
         }),
       );
-      const approver = autoApprover(this.config.approvalPolicy, this.config.safety.mode, this.config.allowedCommands);
+      const approver = autoApprover(
+        this.config.approvalPolicy,
+        this.config.safety.mode,
+        this.config.allowedCommands,
+        this.config.allowedTools,
+      );
       const permissions = new PermissionEngine({
         policy: createSafetyPolicy({ mode: this.config.safety.mode, rules: loadToolRules(this.config.workspace) }),
         ...(approver ? { approval: approver } : {}),

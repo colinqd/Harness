@@ -258,8 +258,15 @@ export class Scheduler {
       tools: createDefaultRegistry({ maxOutputChars: this.config.toolOutputLimit }),
       permissions: new PermissionEngine({
         policy: createSafetyPolicy({ mode: config.safety.mode, rules: loadToolRules(config.workspace) }),
-        ...(autoApprover(this.config.approvalPolicy, config.safety.mode, this.config.allowedCommands)
-          ? { approval: autoApprover(this.config.approvalPolicy, config.safety.mode, this.config.allowedCommands)! }
+        ...(autoApprover(this.config.approvalPolicy, config.safety.mode, this.config.allowedCommands, this.config.allowedTools)
+          ? {
+              approval: autoApprover(
+                this.config.approvalPolicy,
+                config.safety.mode,
+                this.config.allowedCommands,
+                this.config.allowedTools,
+              )!,
+            }
           : {}),
         noApproverHint: NO_APPROVER_HINT,
         onAudit: (record) => auditSink.append(record),

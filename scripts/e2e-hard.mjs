@@ -167,17 +167,19 @@ try {
   // The mock run keeps a small budget on purpose: it is the only way CI can
   // exercise real compaction without a 64k-token conversation.
   const tokenBudget = real ? setup.config.tokenBudget : 1_000;
-  // The cross-file flow runs under permissive safety: spawning a subagent is a
-  // high-risk tool, and no approval policy claims high risk outside permissive/off,
-  // so a standard-mode crew could not delegate at all. The approval path itself is
-  // exercised in its own stage, with its own crew.
+  // standard safety, nobody at the terminal: delegation and file changes are
+  // allowed because a person listed them in allowedTools, and the shell call is
+  // allowed because `npm test` is in allowedCommands. This is the real shape of an
+  // unattended run, not a permissive shortcut.
   const allowedCommands = ["npm test"];
+  const allowedTools = ["spawn_subagent", "write", "edit"];
   const config = {
     ...setup.config,
     tokenBudget,
-    safety: { mode: "permissive", source: "cli" },
-    approvalPolicy: "auto",
+    safety: { mode: "standard", source: "cli" },
+    approvalPolicy: "auto-read",
     allowedCommands,
+    allowedTools,
   };
   const provider = real ? setup.provider : new MockProvider({ turns: scriptedPlan(scenario) });
   say(providerLine(setup, real));
@@ -254,6 +256,13 @@ try {
       `      approvals: whitelist grants ${granted.length} (${granted.map((record) => `${record.tool} by ${record.allowedBy}`).join(", ") || "none"}) · refused ${refused.length}` +
       (refused.length > 0 ? ` → ${refused.map((record) => record.reason).join("; ")}` : ""),
   );
+  // A refused call has to explain itself: the engine's reason now names the config
+  // entry that would allow it, so a failure never reads as a mystery.
+  const refusals = runLog.filter((call) => !call.ok && /approval|allowedTools|allowedCommands/.test(call.detail ?? ""));
+  for (const refusal of refusals) say(`      refused: ${refusal.name} → ${refusal.detail}`);
+  if (spawns < 2) {
+    fail(`the crew never completed a subagent spawn (subagent events: ${spawns}); refusals: ${refusals.map((call) => call.detail).join("; ") || "none recorded"}`);
+  }
   if (real && spawns === 0) {
     say("      --real: the crew did the edits itself (no subagent this run); the file and test assertions below still apply");
   }
@@ -404,7 +413,7 @@ try {
     if (!granted) fail("allowedCommands did not grant npm test in the approval stage");
     if (!refusedRecord) fail("npm run build was expected to be refused in the approval stage");
     say(
-      "[approvals] standard + auto + allowedCommands: npm test → " +
+      "[approvals] standard + auto-read + allowedCommands: npm test → " +
         granted.allowedBy +
         "; npm run build → refused (" +
         refusedRecord.reason +

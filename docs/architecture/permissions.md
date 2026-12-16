@@ -219,7 +219,26 @@ headless、线程、crew、自动化都没有「终端前的人」，所以 ask 
 
 为什么不用 pattern：`.harness` 里的策略要能被人一眼读出「这台机器允许跑什么」。`npm *` 这样的写法在 `npm publish` 面前和有求必应的 `auto` 没有区别。
 
-`scripts/e2e-hard.mjs` 有一个专门的 `[approvals]` 阶段跑这条路径：`standard` 安全档 + `auto` 策略 + `allowedCommands: ["npm test"]`，断言 `npm test` 的审计记录带 `allowedBy: allowedCommands[0]`、而 `npm run build` 被拒并带原因。跨文件主流程本身仍跑在 `permissive`，因为 `spawn_subagent` 是 high risk，`auto` 在 `standard` 下按设计不批它——要无人值守地派子代理，只能用 `permissive`/`off`，或给工具也做一份显式清单（暂未做）。
+`scripts/e2e-hard.mjs` 有一个专门的 `[approvals]` 阶段跑这条路径：`standard` 安全档 + `auto-read` 策略 + `allowedCommands: ["npm test"]`，断言 `npm test` 的审计记录带 `allowedBy: allowedCommands[0]`、而 `npm run build` 被拒并带原因。
+
+#### `allowedTools`：把工具本身显式授权
+
+`allowedCommands` 只管 shell；有些工具根本不经 shell——`spawn_subagent`、`spawn_crew_thread`，以及 `mcp__server__tool` / `plugin__p__t` 这类外部工具。它们需要同一套显式授权：
+
+```json
+{ "allowedTools": ["spawn_subagent", "write", "edit", "mcp__github__search"] }
+```
+
+- 规则与 `allowedCommands` 同源：**工具名全等**，不支持通配与前缀（`spawn_*` 不算命中 `spawn_subagent`）。外部工具的完整名字（`mcp__…`、`plugin__…`）可以写进来，它们在运行时才知道是否存在。
+- 命中后在**除 `interactive` 之外**的所有策略下自动批准，审计记 `allowedBy: allowedTools[n]`。
+- **deny 规则优先**：approver 只在 `ask` verdict 上运行，凭证路径、越界、`bash` 的静态守卫、`off` 档保留的四条脊柱都不会走到这里——写进 `allowedTools` 也解不开它们。
+- 名字写错不会报错，只 warn（`allowedTools lists unknown tool(s): …`）：未知名字可能是没接的 MCP server，也可能只是打错。它的后果是「这条调用仍然要审批」，不是「悄悄放行」。
+
+**把 `spawn_subagent` 放进 `allowedTools` 等于允许无人值守时无限派活。** 一个 crew 可以就此递归地派出更多子代理，成本按子代理实际用量累加。所以要同时配上成本上限（`.harness/pricing.json` + 线程级成本汇总）与并发上限（`--max-concurrent` / `HARNESS_THREAD_CONCURRENCY`），并且只在确实需要无人值守代理编排的仓库里开。
+
+`harness init` 生成的模板里 `allowedTools` 是**空数组**，只在 `$comment` 里提到 `spawn_subagent` 作为示例。模板**不会**默认写入 `bash`、`write`、`edit`：这三个工具一旦默认授权，`standard` 档就等于 `permissive`，而使用者不会意识到自己刚把审批关掉了。
+
+拒绝文案会指出该加的配置项，例如 `rejected: high risk tool requires approval under standard; add "spawn_subagent" to allowedTools (or run --safety permissive) to allow it unattended`——无人值守的失败必须能自己说明白下一步。
 
 ### 程序化
 

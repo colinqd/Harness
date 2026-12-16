@@ -1,5 +1,6 @@
 import { classifyBashCommand } from "../tools/bash-classify.js";
 import { matchAllowedCommand } from "./allowed-commands.js";
+import { checkAllowedTools, matchAllowedTool } from "./allowed-tools.js";
 import type { ApprovalHandler } from "./engine.js";
 import type { SafetyMode } from "./safety.js";
 
@@ -46,30 +47,45 @@ export function autoApprover(
   policy: ApprovalPolicy,
   safetyMode: SafetyMode,
   allowedCommands: readonly string[] = [],
+  allowedTools: readonly string[] = [],
 ): ApprovalHandler | undefined {
   // interactive means a person is there: an explicit grant must not take the
   // decision away from them.
   if (policy === "interactive") return undefined;
   return (request, verdict) => {
     if (verdict.decision !== "ask") return false;
-    if (isReadOnlyTool(request.tool)) return true;
-    if (request.tool.name === "bash") {
+
+    const toolName = request.tool.name;
+    const grantedTool = matchAllowedTool(toolName, allowedTools);
+    if (grantedTool) return { approved: true, allowedBy: `allowedTools[${grantedTool.index}]` };
+
+    if (toolName === "bash") {
       // A person wrote this exact command down; that beats the classifier for the
       // same reason `npm test` cannot be classified as read-only on its own.
       const granted = (request.input as { command?: unknown }).command;
       const match = typeof granted === "string" ? matchAllowedCommand(granted, allowedCommands) : undefined;
       if (match) return { approved: true, allowedBy: `allowedCommands[${match.index}]` };
     }
+
+    if (isReadOnlyTool(request.tool)) return true;
+
     if (policy === "auto-read") {
-      // A shell command is only auto-approved when every segment is on the
-      // read-only list; an unknown segment stays a refusal, never a default yes.
-      if (request.tool.name === "bash") {
+      if (toolName === "bash") {
+        // A shell command is only auto-approved when every segment is on the
+        // read-only list; an unknown segment stays a refusal, never a default yes.
         const command = (request.input as { command?: unknown }).command;
-        return typeof command === "string" && classifyBashCommand(command).kind === "read-only";
+        if (typeof command === "string" && classifyBashCommand(command).kind === "read-only") return true;
+        return { approved: false, reason: `${verdict.reason}; auto-read only approves read-only commands — add the command prefix to allowedCommands` };
       }
-      return false;
+      return { approved: false, reason: `${verdict.reason}; auto-read only approves read-only tools — add "${toolName}" to allowedTools` };
     }
-    if (request.tool.risk === "high" && safetyMode !== "permissive" && safetyMode !== "off") return false;
+
+    if (request.tool.risk === "high" && safetyMode !== "permissive" && safetyMode !== "off") {
+      return {
+        approved: false,
+        reason: `${verdict.reason}; add "${toolName}" to allowedTools (or run --safety permissive) to allow it unattended`,
+      };
+    }
     return true;
   };
 }

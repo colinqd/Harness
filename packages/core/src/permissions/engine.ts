@@ -22,6 +22,8 @@ export interface AuthorizeResult {
 export interface ApprovalOutcome {
   approved: boolean;
   allowedBy?: string;
+  /** Overrides the verdict's reason, so a refusal can name the config that fixes it. */
+  reason?: string;
 }
 
 export type ApprovalHandler = (
@@ -105,7 +107,9 @@ export class PermissionEngine {
         result = {
           allowed: outcome.approved,
           decision: "ask",
-          reason: outcome.approved ? `approved: ${verdict.reason}` : `rejected: ${verdict.reason}`,
+          reason: outcome.approved
+            ? `approved: ${verdict.reason}`
+            : `rejected: ${outcome.reason ?? verdict.reason}`,
           ...(verdict.ruleId ? { ruleId: verdict.ruleId } : {}),
           approver: "user",
           approved: outcome.approved,

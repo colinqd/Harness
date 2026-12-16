@@ -140,6 +140,12 @@ export {
   type AllowedCommandMatch,
 } from "./permissions/allowed-commands.js";
 export {
+  checkAllowedTools,
+  isExternalToolName,
+  matchAllowedTool,
+  type AllowedToolMatch,
+} from "./permissions/allowed-tools.js";
+export {
   APPROVAL_POLICIES,
   NO_APPROVER_HINT,
   autoApprover,

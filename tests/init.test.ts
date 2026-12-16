@@ -58,9 +58,17 @@ describe("harness init", () => {
     for (const file of initFiles()) {
       expect(existsSync(join(workspace.dir, file.path)), `${file.path} missing`).toBe(true);
     }
-    expect(JSON.parse(readFileSync(join(workspace.dir, ".harness", "config.json"), "utf8"))).toEqual({
-      safety: { mode: "standard" },
-    });
+    const config = JSON.parse(readFileSync(join(workspace.dir, ".harness", "config.json"), "utf8")) as {
+      safety: { mode: string };
+      allowedTools: string[];
+      $comment: string;
+    };
+    expect(config.safety).toEqual({ mode: "standard" });
+    // A fresh workspace grants nothing: the comment mentions spawn_subagent, the
+    // array must stay empty so standard safety is not silently permissive.
+    expect(config.allowedTools).toEqual([]);
+    expect(config.$comment).toContain("spawn_subagent");
+    expect(config.$comment).not.toContain("bash");
     expect(JSON.parse(readFileSync(join(workspace.dir, ".harness", "mcp.json"), "utf8"))).toEqual({ servers: [] });
 
     const skill = readFileSync(join(workspace.dir, ".harness", "skills", "example", "SKILL.md"), "utf8");

@@ -30,6 +30,8 @@ export interface HarnessConfig {
   approvalPolicy: ApprovalPolicy;
   /** Command prefixes a person wrote down as runnable unattended (see allowed-commands). */
   allowedCommands: string[];
+  /** Tool names a person wrote down as usable unattended (see allowed-tools). */
+  allowedTools: string[];
   approvalPolicySource: ApprovalPolicySource;
   safety: {
     mode: SafetyMode;
@@ -80,6 +82,7 @@ const workspaceConfigSchema = z
       .optional(),
     approvalPolicy: z.enum(["interactive", "auto-read", "auto"]).optional(),
     allowedCommands: z.array(z.string().trim().min(1)).optional(),
+    allowedTools: z.array(z.string().trim().min(1)).optional(),
   })
   .passthrough();
 
@@ -133,7 +136,8 @@ export function loadConfig(
   const envPolicyRaw = env.HARNESS_APPROVAL?.trim();
   const envPolicy = envPolicyRaw && isApprovalPolicy(envPolicyRaw.toLowerCase()) ? parseApprovalPolicy(envPolicyRaw) : undefined;
   const filePolicy = readWorkspaceApprovalPolicy(workspace);
-  const allowedCommands = readWorkspaceAllowedCommands(workspace);
+  const allowedCommands = overrides.allowedCommands ?? readWorkspaceAllowedCommands(workspace);
+  const allowedTools = overrides.allowedTools ?? readWorkspaceAllowedTools(workspace);
   const approvalPolicy: ApprovalPolicy = overrides.approvalPolicy ?? envPolicy ?? filePolicy ?? "interactive";
   const approvalPolicySource: ApprovalPolicySource =
     overrides.approvalPolicy !== undefined
@@ -154,6 +158,7 @@ export function loadConfig(
     approvalPolicy,
     approvalPolicySource,
     allowedCommands,
+    allowedTools,
     safety: {
       mode: safetyMode,
       source: safetySource,
@@ -211,14 +216,30 @@ function readWorkspaceApprovalPolicy(workspace: string): ApprovalPolicy | undefi
   }
 }
 
-function readWorkspaceAllowedCommands(workspace: string): string[] {
+/** The workspace config file: the preferred path, then the legacy root file. */
+function configFileFor(workspace: string): string | undefined {
   const preferred = join(workspace, ...CONFIG_PATH);
   const legacy = join(workspace, CONFIG_FILENAME);
-  const file = existsSync(preferred) ? preferred : existsSync(legacy) ? legacy : undefined;
+  return existsSync(preferred) ? preferred : existsSync(legacy) ? legacy : undefined;
+}
+
+function readWorkspaceAllowedCommands(workspace: string): string[] {
+  const file = configFileFor(workspace);
   if (file === undefined) return [];
   try {
     const parsed = workspaceConfigSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
     return parsed.success ? (parsed.data.allowedCommands ?? []) : [];
+  } catch {
+    return [];
+  }
+}
+
+function readWorkspaceAllowedTools(workspace: string): string[] {
+  const file = configFileFor(workspace);
+  if (file === undefined) return [];
+  try {
+    const parsed = workspaceConfigSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    return parsed.success ? (parsed.data.allowedTools ?? []) : [];
   } catch {
     return [];
   }
@@ -240,6 +261,7 @@ const configSchema = z.object({
   approvalPolicy: z.enum(["interactive", "auto-read", "auto"]),
   approvalPolicySource: z.enum(["cli", "env", "config", "default"]),
   allowedCommands: z.array(z.string().min(1)),
+  allowedTools: z.array(z.string().min(1)),
   safety: z.object({
     mode: safetyModeSchema,
     source: z.enum(["cli", "env", "config", "resume", "interactive", "default"]),
