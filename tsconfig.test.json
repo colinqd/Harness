@@ -10,6 +10,7 @@
       "@harness/cli/exit": ["./packages/cli/src/exit.ts"],
       "@harness/cli/memory": ["./packages/cli/src/memory.ts"],
       "@harness/cli/thread": ["./packages/cli/src/thread.ts"],
+      "@harness/cli/trace": ["./packages/cli/src/trace.ts"],
       "@harness/cli/doctor": ["./packages/cli/src/doctor.ts"],
       "@harness/cli/render": ["./packages/cli/src/render.ts"],
       "@harness/cli/runtime": ["./packages/cli/src/runtime.ts"],

@@ -439,6 +439,8 @@ function threadSummary(event: ThreadEvent): string {
       return `fell back to a directory: ${event.reason}`;
     case "workspace_snapshot":
       return `snapshot ${event.changedFiles} tracked / ${event.untrackedFiles} untracked (${event.snapshotHash.slice(0, 12)})`;
+    case "forked_from":
+      return `forked from ${event.parentId} at seq ${event.atSeq}`;
     case "workspace_dirty":
       // Files the run left behind, split by who wrote them: the task's own files
       // are unsaved work, while a file only the shell could have produced is not.

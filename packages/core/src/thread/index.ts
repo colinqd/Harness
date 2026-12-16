@@ -5,6 +5,7 @@ export {
   parseThreadLine,
   type ThreadEvent,
   type ThreadEventInput,
+  type ForkedFromEvent,
   type ThreadStartEvent,
   type ThreadWorkspaceKind,
   type WorkspaceDirtyEvent,
@@ -19,6 +20,17 @@ export {
   type UntrackedPath,
 } from "./dirty.js";
 export { WORKSPACE_CONVENTIONS } from "./conventions.js";
+export {
+  describeToolInput,
+  diffReplays,
+  replayThread,
+  type ReplayDivergence,
+  type ReplayNote,
+  type ReplayNoteKind,
+  type ReplayStep,
+  type ReplayTurn,
+  type ReplayView,
+} from "./replay.js";
 export {
   Thread,
   ThreadStore,

@@ -14,6 +14,7 @@ import { runRepl } from "./repl.js";
 import { setupProvider } from "./runtime.js";
 import { isNonInteractive, printSafetyBanner, resolveStartupSafety } from "./safety.js";
 import { runThreadCommand } from "./thread.js";
+import { runDiffCommand, runForkCommand, runReplayCommand } from "./trace.js";
 import { runInstructionsCommand } from "./instructions.js";
 import { runCrewCommand } from "./crew.js";
 import { runGateCommand } from "./gate.js";
@@ -79,6 +80,18 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
   if (argv[0] === "instructions") {
     return await runInstructionsCommand(argv.slice(1));
+  }
+
+  if (argv[0] === "replay") {
+    return await runReplayCommand(argv.slice(1));
+  }
+
+  if (argv[0] === "fork") {
+    return await runForkCommand(argv.slice(1));
+  }
+
+  if (argv[0] === "diff") {
+    return await runDiffCommand(argv.slice(1));
   }
 
   if (argv[0] === "thread" || argv[0] === "threads") {

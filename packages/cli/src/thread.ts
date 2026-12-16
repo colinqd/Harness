@@ -175,9 +175,45 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
         process.stderr.write('error: thread send requires <id> and a message\n');
         return 2;
       }
-      const status = runtime.sendMessage(id, text, "user");
-      process.stdout.write(`thread ${status.id} status ${status.status}\n`);
-      return 0;
+      // A waiting thread (a fork, or one that stopped to ask) only moves if somebody
+      // runs it: appending the message and stopping left it waiting forever.
+      const setup = await setupProvider({
+        ...(flags.model ? { model: flags.model } : {}),
+        ...(flags.cwd ? { workspace: flags.cwd } : {}),
+        ...(deps.env ? { env: deps.env } : {}),
+        ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+      });
+      runtime.sendMessage(id, text, "user");
+      try {
+        // run() is the honest gate: it knows whether this runtime already has the
+        // thread in flight, which the log alone cannot say.
+        runtime.run(id, providerRunner(setup.provider, setup.config));
+      } catch (error) {
+        if (error instanceof Error && /already running/.test(error.message)) {
+          process.stdout.write(`thread ${id} (still running; the message is queued)\n`);
+          return 0;
+        }
+        throw error;
+      }
+      await runtime.whenIdle();
+      const status = runtime.getStatus(id);
+      const events = runtime.getThread(id).events;
+      const failure = events.find((event) => event.type === "failure");
+      const report = runtime.reportFor(id);
+      const dirtyLine = workspaceDirtyLine(events);
+      const dirtyHint = workspaceDirtyHint(events, runtimeConfig.allowedPaths);
+      process.stdout.write(
+        [
+          `thread   ${status.id}`,
+          `status   ${status.status}`,
+          ...(failure ? [`error    ${failure.error}`] : []),
+          ...(report ? [`report   ${report.conclusion}`, `cost     ${formatCost(status.cost)}`] : []),
+          ...(dirtyLine === undefined ? [] : [dirtyLine]),
+          ...(dirtyHint === undefined ? [] : [dirtyHint]),
+          "",
+        ].join("\n"),
+      );
+      return status.status === "failed" ? 1 : 0;
     }
     case "logs": {
       const id = flags.words[0];

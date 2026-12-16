@@ -12,6 +12,7 @@
   },
   "exports": {
     ".": "./dist/index.js",
-    "./runtime": "./dist/runtime.js"
+    "./runtime": "./dist/runtime.js",
+    "./trace": "./dist/trace.js"
   }
 }

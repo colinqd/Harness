@@ -23,6 +23,7 @@
 | CLI 模型解析 | `tests/cli-model-paths.test.ts` | thread/crew 走同一工厂、检测模型写进事件、403 → failed |
 | 自动化服务定义 | `tests/service.test.ts` | systemd/launchd/schtasks 关键字段、非支持平台报错、`--write` 不覆盖 |
 | 并行 e2e | `scripts/e2e-parallel.mjs` | 3 线程并行各自 worktree、逐个门禁合并、同文件第二次合并必须被拒 |
+| 轨迹回放与分叉 | `tests/trace.test.ts` | `replay` 输出 turn/step 与每步成败、`--step N` 只打该步（含完整输入输出）、`--json` 可解析、`fork` 复制到切点并在独立 worktree 里重建为 waiting（`forkedFrom` + `forked_from` 事件、源线程不动）、运行中的线程拒绝 fork、`diff` 找到首个分歧步 |
 | 门禁路径白名单 | `tests/gate-paths.test.ts` | 只改白名单内文件可合并、多出 `_tmp_check.mjs` 被 `gate_path_not_allowed` 拒并列出该文件与其提交、`src/**` 不覆盖根文件也不覆盖 `srcx/`、被拒后 base 不动、`init` 模板带默认 `["src/**","tests/**","docs/**"]`；内建规则：空 `allowedPaths` 仍拒仓库根 `_*` 并在信息里标 `built-in rule`、子目录同名文件不动、普通配置/技能改动不拒、`allowRootScratchFiles: true` 放行、配置了 `allowedPaths`（含 `**`）时内建规则叠加生效 |
 | 工作区残留 | `tests/workspace-dirty.test.ts` | run 前后对比未跟踪文件、事件带路径/字节数/来源（`write`/`edit`/`shell`）、write 与 edit 都算「工具创建」、bash 重定向算 `shell`、两类混合时顺序与计数正确、没有新增不写事件、非 git 目录跳过不报错、CLI 收尾行与 web 时间线（`shell` 类才进 `warn` 组）都能看到；scratch 名或 `allowedPaths` 之外的文件会额外打印「这些文件也会被合并」的 hint |
 | 拒绝建议 | `tests/refusal-advice.test.ts` | 破坏性命令（`del`/`rm`/`mv`/重定向/`git reset`）不给白名单建议、任意代码（`node -e`/`python -c`/`powershell -Command`/`bash -c`）指向脚本文件、普通命令给精确前缀、组合命令给拆分提示且**优先**（链里含任意代码或文件操作时两条提示都给） |

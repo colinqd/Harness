@@ -1,14 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { HarnessError } from "../errors.js";
 import type { ApprovalPolicy } from "../permissions/approval.js";
-import type { ThreadWorkspaceKind } from "./events.js";
+import type { ThreadEvent, ThreadEventInput, ThreadWorkspaceKind } from "./events.js";
 import { captureWorkspaceSnapshot, type WorkspaceSnapshotInfo } from "./snapshot.js";
 import { listUntrackedFiles, newUntrackedFiles, type UntrackedOrigin, type UntrackedPath } from "./dirty.js";
 import { SessionStore } from "../session/store.js";
+import type { SessionEvent } from "../session/event-log.js";
 import { loadPricing } from "../pricing.js";
 import { Thread, ThreadStore, newThreadId, type ThreadInfo, type ThreadMessage } from "./store.js";
 import {
@@ -216,6 +217,92 @@ export class ThreadRuntime {
 
     if (input.runner) this.enqueue(id, input.runner);
     return this.store.open(id);
+  }
+
+  /**
+   * Copy a finished thread up to one event into a fresh thread with its own
+   * worktree, so a second attempt starts from the same place without touching the
+   * first run. The source must be at rest: forking a running thread would fork a
+   * half-written log.
+   */
+  async fork(threadId: string, options: { at: number }): Promise<Thread> {
+    const source = this.store.open(threadId);
+    if (source.status === "working" || source.status === "waiting") {
+      throw new HarnessError(
+        `thread ${threadId} is ${source.status}; cancel it (or wait for it to finish) before forking`,
+        "thread_busy",
+      );
+    }
+    const cut = options.at;
+    if (!Number.isInteger(cut) || cut < 1 || cut > source.lastSeq) {
+      throw new HarnessError(
+        `cannot fork at seq ${String(options.at)}: the log has seq 1..${source.lastSeq}`,
+        "thread_seq",
+      );
+    }
+
+    const start = source.startEvent();
+    if (!start) throw new HarnessError(`thread ${threadId} has no thread header`, "thread_corrupt");
+    const id = newThreadId();
+    const title = `${start.title} (fork @${cut})`;
+    const workspace = this.prepareWorkspace(id, { title, model: start.model }, source);
+
+    const path = this.store.pathFor(id);
+    mkdirSync(dirname(path), { recursive: true });
+    const lines: string[] = [];
+    let seq = 0;
+    const emit = (event: ThreadEventInput): void => {
+      seq += 1;
+      lines.push(JSON.stringify({ ...event, seq, at: new Date().toISOString() }));
+    };
+
+    const { seq: _startSeq, at: _startAt, ...header } = start;
+    emit({
+      ...header,
+      id,
+      title,
+      workspace: resolve(workspace.path),
+      workspaceKind: workspace.kind,
+      forkedFrom: { id: source.id, seq: cut },
+    });
+    for (const event of source.events) {
+      if (event.seq > cut) break;
+      if (event.type === "thread") continue;
+      const { seq: _seq, at: _at, ...rest } = event;
+      emit(rest);
+    }
+    if (workspace.reason) emit({ type: "workspace_fallback", path: workspace.path, reason: workspace.reason });
+    emit({ type: "forked_from", parentId: source.id, atSeq: cut });
+    // At rest until somebody sends it a message: a fork is a starting point, not a run.
+    emit({ type: "waiting", reason: `forked from ${source.id} at seq ${cut}` });
+
+    writeFileSync(path, `${lines.join("\n")}\n`, "utf8");
+    return this.store.open(id);
+  }
+
+  /**
+   * Sessions that ran in a thread's workspace, in start order. Replay needs them:
+   * the thread log has turns, the sessions have the steps inside them.
+   */
+  sessionEventsFor(threadId: string): readonly (readonly SessionEvent[])[] {
+    const thread = this.store.open(threadId);
+    const sessions = new SessionStore(this.sessionDir);
+    const target = resolve(thread.workspace);
+    return sessions
+      .list()
+      .filter((info) => info.workspace !== undefined && resolve(info.workspace) === target)
+      .sort((left, right) => (left.createdAt ?? "").localeCompare(right.createdAt ?? ""))
+      .map((info) => sessions.resume(info.id).events);
+  }
+
+  /** Queue an existing thread to run with this runner (what `thread send` needs). */
+  run(threadId: string, runner: ThreadRunner): void {
+    const thread = this.store.open(threadId);
+    if (thread.status === "archived") this.assertNotArchived(thread);
+    if (this.active.has(threadId)) {
+      throw new HarnessError(`thread ${threadId} is already running`, "thread_busy");
+    }
+    this.enqueue(threadId, runner);
   }
 
   getThread(threadId: string): Thread {

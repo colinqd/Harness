@@ -23,6 +23,16 @@ export interface ThreadStartEvent extends ThreadEventBase {
   model: string;
   /** Who answers ask-level tool calls in this thread; recorded so it is never silent. */
   approvalPolicy?: ApprovalPolicy;
+  /** Set when this log was copied from another thread: that thread and the cut point. */
+  forkedFrom?: { id: string; seq: number };
+}
+
+/** Written right after a fork so the log itself says where it came from. */
+export interface ForkedFromEvent extends ThreadEventBase {
+  type: "forked_from";
+  parentId: string;
+  /** The event seq in the parent log this thread was copied up to. */
+  atSeq: number;
 }
 
 export interface TaskEvent extends ThreadEventBase {
@@ -179,6 +189,7 @@ export interface ArchivedEvent extends ThreadEventBase {
 
 export type ThreadEvent =
   | ThreadStartEvent
+  | ForkedFromEvent
   | TaskEvent
   | WorkspaceFallbackEvent
   | WorkspaceSnapshotEvent
@@ -213,6 +224,7 @@ export function isThreadStart(event: ThreadEvent): event is ThreadStartEvent {
 const EVENT_TYPES = new Set<string>([
   "thread",
   "task",
+  "forked_from",
   "workspace_fallback",
   "workspace_snapshot",
   "workspace_config",
