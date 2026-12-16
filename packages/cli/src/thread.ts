@@ -4,7 +4,9 @@ import {
   CHILD_SYSTEM_PROMPT,
   ThreadRuntime,
   formatCost,
+  isScratchPath,
   loadPricing,
+  matchesAllowedPath,
   surprisingFiles,
   costOf,
   renderTask,
@@ -25,6 +27,27 @@ import { toRow } from "./web/board.js";
  * what an agent wrote is a destructive act nobody asked for, so the closing
  * output reports it and stops there.
  */
+/**
+ * Files that will ride into the merge unless somebody deals with them: scratch
+ * names, shell-written files, and anything outside allowedPaths. Reported, never
+ * deleted - a merge is the last moment this is cheap to fix.
+ */
+export function workspaceDirtyHint(
+  events: readonly ThreadEvent[],
+  allowedPaths: readonly string[] = [],
+): string | undefined {
+  const files = events.filter((event) => event.type === "workspace_dirty").flatMap((event) => event.files);
+  const risky = files.filter(
+    (file) =>
+      file.origin === "shell" ||
+      file.origin === "unknown" ||
+      isScratchPath(file.path) ||
+      (allowedPaths.length > 0 && !matchesAllowedPath(file.path, allowedPaths)),
+  );
+  if (risky.length === 0) return undefined;
+  return "hint: these files will be merged too — move scratch files under .harness/tmp/ or delete them before merging";
+}
+
 export function workspaceDirtyLine(events: readonly ThreadEvent[]): string | undefined {
   const files = events.filter((event) => event.type === "workspace_dirty").flatMap((event) => event.files);
   if (files.length === 0) return undefined;
@@ -128,6 +151,8 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
       const report = runtime.reportFor(thread.id);
       const events = runtime.getThread(thread.id).events;
       const failure = events.find((event) => event.type === "failure");
+      const dirtyLine = workspaceDirtyLine(events);
+      const dirtyHint = workspaceDirtyHint(events, runtimeConfig.allowedPaths);
       process.stdout.write(
         [
           `thread   ${status.id}`,
@@ -136,6 +161,8 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
           `log      ${status.eventLogPath}`,
           ...(failure ? [`error    ${failure.error}`] : []),
           ...(report ? [`report   ${report.conclusion}`, `cost     ${formatCost(status.cost)}`] : []),
+          ...(dirtyLine === undefined ? [] : [dirtyLine]),
+          ...(dirtyHint === undefined ? [] : [dirtyHint]),
           "",
         ].join("\n"),
       );

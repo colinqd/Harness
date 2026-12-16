@@ -3,11 +3,13 @@ import { HarnessError } from "../errors.js";
 import type {
   GateApproveInput,
   GateApproval,
+  GateChangedFile,
   GateCheckResult,
   GateCheckSummary,
   GateMergeInput,
   GateMergeResult,
   GateOpenResult,
+  GatePathOrigin,
   GateRemote,
 } from "./types.js";
 
@@ -229,6 +231,36 @@ export class GitHubGateRemote implements GateRemote {
     const mergedSha = typeof response.sha === "string" ? response.sha : input.sha;
     this.pulls.set(input.branch, { ...pull, merged: true, state: "closed", mergeCommitSha: mergedSha });
     return { branch: input.branch, base: input.base, sha: mergedSha };
+  }
+
+  /**
+   * Files the branch changes, from the compare API. GitHub does not say which
+   * commit introduced each file there, so attribution is a separate, lazily asked
+   * question (see pathOrigin) that only costs a request when explaining a refusal.
+   */
+  async changedFiles(input: { branch: string; base: string }): Promise<GateChangedFile[]> {
+    this.assertToken();
+    const owner = this.repo;
+    const base = encodeURIComponent(input.base);
+    const head = encodeURIComponent(input.branch);
+    const view = await this.request("GET", `/repos/${owner}/compare/${base}...${head}`);
+    const files = Array.isArray(view.files) ? (view.files as Array<{ filename?: unknown }>) : [];
+    return files
+      .map((file) => (typeof file.filename === "string" ? file.filename : undefined))
+      .filter((path): path is string => path !== undefined)
+      .map((path) => ({ path }));
+  }
+
+  async pathOrigin(input: { branch: string; base: string; path: string }): Promise<GatePathOrigin | undefined> {
+    this.assertToken();
+    const query = encodeURIComponent(input.path);
+    const head = encodeURIComponent(input.branch);
+    const list = await this.request("GET", `/repos/${this.repo}/commits?sha=${head}&path=${query}&per_page=1`);
+    if (!Array.isArray(list) || list.length === 0) return undefined;
+    const first = list[0] as { sha?: unknown; commit?: { message?: unknown } };
+    if (typeof first.sha !== "string") return undefined;
+    const message = typeof first.commit?.message === "string" ? first.commit.message.split(/\r?\n/)[0] : undefined;
+    return { commit: first.sha, ...(message ? { subject: message } : {}) };
   }
 
   async close(input: { branch: string; reason: string }): Promise<void> {

@@ -47,8 +47,25 @@ flowchart LR
 | `gate_not_fast_forward` | 历史分叉，fast-forward 不成立 |
 | `gate_no_checks` | 本地适配器没配检查命令（不允许「零检查即通过」） |
 | `gate_unknown_ref` | 分支或基线不存在 |
+| `gate_path_not_allowed` | 分支改了 `allowedPaths` 之外的路径（见 §2.1） |
 
 检查失败时错误信息列出失败项名字；合并前会再跑一次检查，不复用批准时可能过期的结果。
+
+### 2.1 `allowedPaths`：别让绿测试替文件清单背书
+
+真实轨迹：模型干完活，在仓库根留下 `_tmp_check.mjs`、`_tmp_peek.mjs`、`tests/_peek.mjs`；`npm test` 照样绿，门禁就把它们**一起快进进了 main**。测试绿只回答「现有断言没红」，不回答「这次改动属于谁」。
+
+配置（`.harness/config.json`）：
+
+```json
+{ "allowedPaths": ["src/**", "tests/**", "docs/**"] }
+```
+
+- 合并前对**这条分支相对 base 改动的全部文件**逐个匹配（本地适配器用 `git log --name-only base..head`，GitHub 适配器用 compare API）。有一个不匹配就拒绝，错误码 `gate_path_not_allowed`，信息里列出违规路径**与它来自哪个提交**：`_tmp_check.mjs (from 3bdfdd4 "chore: scratch file, do not merge this")`。
+- **默认空数组 = 不检查**，保持向后兼容；`harness init` 的模板写成 `["src/**","tests/**","docs/**"]` 并加了注释——新项目开箱就有这条约束。
+- glob 语义刻意小：`**` 跨目录，`*`/`?` 不跨；`src/**` 覆盖 `src/a/b.js` 不覆盖 `srcx/a.js`；`src/*` 不覆盖 `src/a/b.js`。匹配不区分路径分隔符（Windows 的 `\` 归一成 `/`）。
+- 拒绝**发生在合并之前**，base 不动（测试里有断言）；被拒的分支保持原样，供人查看与修复。
+- 远端适配器如果不会列改动文件（`changedFiles` 未实现），配置了 `allowedPaths` 时会直接拒绝而不是默默放过。
 
 ## 3. 只看快进
 

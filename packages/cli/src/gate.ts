@@ -62,6 +62,7 @@ export async function runGateCommand(argv: string[]): Promise<number> {
       const gate = new ChangeGate({
         remote: buildRemote(config.workspace, options),
         session,
+        allowedPaths: config.allowedPaths,
       });
       const approval = await gate.approve({
         branch,
@@ -99,7 +100,7 @@ export async function runGateCommand(argv: string[]): Promise<number> {
       process.stderr.write(`error: ${describeError(error)}\n`);
       return exitCodeFor(error);
     }
-    const gate = new ChangeGate({ remote, session });
+    const gate = new ChangeGate({ remote, session, allowedPaths: config.allowedPaths });
     const restored = gate.recover(session);
     if (restored > 0) process.stdout.write(`recovered ${restored} approval token(s) from the gate log\n`);
 

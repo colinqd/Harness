@@ -11,6 +11,15 @@ export {
   type GateRemote,
 } from "./types.js";
 export { ChangeGate, type ChangeGateOptions } from "./gate.js";
+export {
+  checkAllowedPaths,
+  globToRegExp,
+  isScratchPath,
+  matchesAllowedPath,
+  normalizePath,
+  type AllowedPathsReport,
+  type PathViolation,
+} from "./allowed-paths.js";
 export { LocalGateRemote, type LocalGateOptions } from "./local.js";
 export {
   GitHubGateRemote,

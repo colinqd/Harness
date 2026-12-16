@@ -36,10 +36,11 @@ export function initFiles(): InitFile[] {
     {
       path: ".harness/config.json",
       content: `{
-  "$comment": "allowedCommands lists exact command prefixes that unattended runs (crews, automations) may execute without asking: a command is allowed when the entry's words are an exact prefix of its words, so \\"npm test\\" covers \\"npm test -- --watch\\" and nothing else. The three defaults are test runners, which execute the project's own tests; do not add a bare \\"node\\", because that allows any script. allowedTools lists exact tool names allowed the same way; it stays empty, because spawn_subagent lets a crew delegate work with nobody present and belongs here only with cost and concurrency limits.",
+  "$comment": "allowedCommands lists exact command prefixes that unattended runs (crews, automations) may execute without asking: a command is allowed when the entry's words are an exact prefix of its words, so \\"npm test\\" covers \\"npm test -- --watch\\" and nothing else. The three defaults are test runners, which execute the project's own tests; do not add a bare \\"node\\", because that allows any script. allowedTools lists exact tool names allowed the same way; it stays empty, because spawn_subagent lets a crew delegate work with nobody present and belongs here only with cost and concurrency limits. allowedPaths lists glob paths a branch may touch: the gate refuses to merge anything else, so a stray scratch file cannot ride into main on a green suite. Empty means no check; the three defaults cover the usual source, test and docs trees.",
   "safety": {
     "mode": "standard"
   },
+  "allowedPaths": ["src/**", "tests/**", "docs/**"],
   "allowedCommands": ["npm test", "node --test", "npx vitest run"],
   "allowedTools": []
 }

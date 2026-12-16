@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { HarnessError } from "./errors.js";
+import { WORKSPACE_CONVENTIONS } from "./thread/conventions.js";
 import {
   isApprovalPolicy,
   parseApprovalPolicy,
@@ -32,6 +33,8 @@ export interface HarnessConfig {
   allowedCommands: string[];
   /** Tool names a person wrote down as usable unattended (see allowed-tools). */
   allowedTools: string[];
+  /** Glob list of paths a branch may touch; the gate refuses anything else. Empty = no check. */
+  allowedPaths: string[];
   approvalPolicySource: ApprovalPolicySource;
   safety: {
     mode: SafetyMode;
@@ -63,6 +66,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "Use the provided tools to inspect and change files; prefer read/list/glob before editing.",
   "When you call a tool, wait for its result before claiming what happened.",
   "Answer in the language the user used. Be concise and concrete.",
+  ...WORKSPACE_CONVENTIONS,
 ].join("\n");
 
 const numberFromEnv = (value: string | undefined, fallback: number): number => {
@@ -83,6 +87,7 @@ const workspaceConfigSchema = z
     approvalPolicy: z.enum(["interactive", "auto-read", "auto"]).optional(),
     allowedCommands: z.array(z.string().trim().min(1)).optional(),
     allowedTools: z.array(z.string().trim().min(1)).optional(),
+    allowedPaths: z.array(z.string().trim().min(1)).optional(),
   })
   .passthrough();
 
@@ -138,6 +143,7 @@ export function loadConfig(
   const filePolicy = readWorkspaceApprovalPolicy(workspace);
   const allowedCommands = overrides.allowedCommands ?? readWorkspaceAllowedCommands(workspace);
   const allowedTools = overrides.allowedTools ?? readWorkspaceAllowedTools(workspace);
+  const allowedPaths = overrides.allowedPaths ?? readWorkspaceAllowedPaths(workspace);
   const approvalPolicy: ApprovalPolicy = overrides.approvalPolicy ?? envPolicy ?? filePolicy ?? "interactive";
   const approvalPolicySource: ApprovalPolicySource =
     overrides.approvalPolicy !== undefined
@@ -159,6 +165,7 @@ export function loadConfig(
     approvalPolicySource,
     allowedCommands,
     allowedTools,
+    allowedPaths,
     safety: {
       mode: safetyMode,
       source: safetySource,
@@ -234,6 +241,17 @@ function readWorkspaceAllowedCommands(workspace: string): string[] {
   }
 }
 
+function readWorkspaceAllowedPaths(workspace: string): string[] {
+  const file = configFileFor(workspace);
+  if (file === undefined) return [];
+  try {
+    const parsed = workspaceConfigSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    return parsed.success ? (parsed.data.allowedPaths ?? []) : [];
+  } catch {
+    return [];
+  }
+}
+
 function readWorkspaceAllowedTools(workspace: string): string[] {
   const file = configFileFor(workspace);
   if (file === undefined) return [];
@@ -262,6 +280,7 @@ const configSchema = z.object({
   approvalPolicySource: z.enum(["cli", "env", "config", "default"]),
   allowedCommands: z.array(z.string().min(1)),
   allowedTools: z.array(z.string().min(1)),
+  allowedPaths: z.array(z.string().min(1)),
   safety: z.object({
     mode: safetyModeSchema,
     source: z.enum(["cli", "env", "config", "resume", "interactive", "default"]),

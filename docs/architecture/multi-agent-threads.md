@@ -163,6 +163,8 @@ interface Ask {
 - `harness thread rm <id>`：删记录 + `git worktree remove --force` + 删 `harness/<id>` 分支；git 拒绝时只删记录，并把残留路径打印成 `leftover <path>`。跑着的线程必须先 cancel。
 - 父日志只保留 `child_spawned` 与 `child_completed/child_failed` 摘要，不复制子过程事件。
 - **运行留下的垃圾要报出来**：每次 run 前后各取一次 `git status --porcelain -uall`，把「本次新增的未跟踪文件」写成 `workspace_dirty {files:[{path,bytes,origin}]}`。**不自动删**——删掉 agent 写的东西是没人要求的破坏性动作。非 git 目录跳过（没有可比较的基线）。为什么要有：真模型跑完常把自己的临时测试文件留在 `tests/`，用户看到的是「它偷偷留了垃圾」，而 worktree 里这些文件在 `git add` 之前都是未跟踪状态，不说就没人知道。
+- **临时文件约定写进系统提示**：`WORKSPACE_CONVENTIONS`（`packages/core/src/thread/conventions.ts`）拼进 `DEFAULT_SYSTEM_PROMPT`、`CHILD_SYSTEM_PROMPT`、`CREW_SYSTEM_PROMPT`、`SUBAGENT_SYSTEM_PROMPT` 与自动化提示——要求把 scratch 放进 `.harness/tmp/`（已建议 gitignore）、结束前删掉、不要在仓库根建文件、不要用 `_` 前缀或 `tmp` 前缀命名。子代理与子线程因此**天然继承**同一条约定，而不是靠父线程转述。
+- **合并前还会再拦一次**：`allowedPaths`（见 `change-gate.md` §2.1）对分支改动的全部文件做 glob 匹配，越界即 `gate_path_not_allowed`。约定是「别做」，门禁是「不许」，两者都要有：只有约定，模型忘了就进主干；只有门禁，每一步都在撞墙。
 - **每个文件要带来源**（`origin`）：运行时回读本次在该工作区跑过的会话日志，取成功的 `write`/`edit` 工具调用的 `path` 记为 `write`/`edit`（同一文件后写的工具胜出）；其余若本次跑过成功的 `bash` 记 `shell`，否则 `unknown`。这样任务要求建的 `src/format.js` 不会被说成「留下的垃圾」——它只是「已创建、未提交」；真正值得警觉的是「只有 shell 可能产生」的文件。CLI 收尾把两类分开写（shell 类在 TTY 下黄色），`harness web` 时间线只在出现 `shell`/`unknown` 时才把这条记录放进 `warn` 组。
 
 ## 8. 调度与并发

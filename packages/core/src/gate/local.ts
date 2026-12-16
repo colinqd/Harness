@@ -4,10 +4,12 @@ import { HarnessError } from "../errors.js";
 import type {
   GateApproveInput,
   GateApproval,
+  GateChangedFile,
   GateCheckSummary,
   GateMergeInput,
   GateMergeResult,
   GateOpenResult,
+  GatePathOrigin,
   GateRemote,
 } from "./types.js";
 
@@ -18,6 +20,7 @@ export interface LocalGateOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+const FIELD_SEPARATOR = "\t";
 
 /** Local adapter: git branches in one workspace, checks are shell commands. */
 export class LocalGateRemote implements GateRemote {
@@ -85,6 +88,40 @@ export class LocalGateRemote implements GateRemote {
     }
     this.git(["update-ref", `refs/heads/${input.base}`, head]);
     return { branch: input.branch, base: input.base, sha: head };
+  }
+
+  /**
+   * Every path this branch touches, each with the commit that introduced it. Newest
+   * commit first, so a file touched twice is attributed to the later change.
+   */
+  changedFiles(input: { branch: string; base: string }): GateChangedFile[] {
+    const range = `${this.revParse(input.base)}..${this.revParse(input.branch)}`;
+    const output = this.git(["log", "--format=%H%x09%s", "--name-only", "--no-renames", range]);
+    const files = new Map<string, GateChangedFile>();
+    let current: GatePathOrigin | undefined;
+    for (const line of output.split(/\r?\n/)) {
+      if (line.trim() === "") continue;
+      const tab = line.indexOf(FIELD_SEPARATOR);
+      if (tab > 0 && /^[0-9a-f]{7,40}$/.test(line.slice(0, tab))) {
+        current = { commit: line.slice(0, tab), subject: line.slice(tab + 1) };
+        continue;
+      }
+      const path = line.trim();
+      if (files.has(path)) continue;
+      files.set(path, {
+        path,
+        ...(current ? { commit: current.commit, subject: current.subject } : {}),
+      });
+    }
+    return [...files.values()];
+  }
+
+  pathOrigin(input: { branch: string; base: string; path: string }): GatePathOrigin | undefined {
+    const range = `${this.revParse(input.base)}..${this.revParse(input.branch)}`;
+    const output = this.git(["log", "-1", "--format=%H%x09%s", range, "--", input.path]);
+    const tab = output.indexOf(FIELD_SEPARATOR);
+    if (tab <= 0) return undefined;
+    return { commit: output.slice(0, tab), subject: output.slice(tab + 1) };
   }
 
   close(input: { branch: string; reason: string }): void {

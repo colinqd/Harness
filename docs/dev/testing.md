@@ -23,7 +23,8 @@
 | CLI 模型解析 | `tests/cli-model-paths.test.ts` | thread/crew 走同一工厂、检测模型写进事件、403 → failed |
 | 自动化服务定义 | `tests/service.test.ts` | systemd/launchd/schtasks 关键字段、非支持平台报错、`--write` 不覆盖 |
 | 并行 e2e | `scripts/e2e-parallel.mjs` | 3 线程并行各自 worktree、逐个门禁合并、同文件第二次合并必须被拒 |
-| 工作区残留 | `tests/workspace-dirty.test.ts` | run 前后对比未跟踪文件、事件带路径/字节数/来源（`write`/`edit`/`shell`）、write 与 edit 都算「工具创建」、bash 重定向算 `shell`、两类混合时顺序与计数正确、没有新增不写事件、非 git 目录跳过不报错、CLI 收尾行与 web 时间线（`shell` 类才进 `warn` 组）都能看到 |
+| 门禁路径白名单 | `tests/gate-paths.test.ts` | 只改白名单内文件可合并、多出 `_tmp_check.mjs` 被 `gate_path_not_allowed` 拒并列出该文件与其提交、空 `allowedPaths` 不限制、`src/**` 不覆盖根文件也不覆盖 `srcx/`、被拒后 base 不动、`init` 模板带默认 `["src/**","tests/**","docs/**"]` |
+| 工作区残留 | `tests/workspace-dirty.test.ts` | run 前后对比未跟踪文件、事件带路径/字节数/来源（`write`/`edit`/`shell`）、write 与 edit 都算「工具创建」、bash 重定向算 `shell`、两类混合时顺序与计数正确、没有新增不写事件、非 git 目录跳过不报错、CLI 收尾行与 web 时间线（`shell` 类才进 `warn` 组）都能看到；scratch 名或 `allowedPaths` 之外的文件会额外打印「这些文件也会被合并」的 hint |
 | 拒绝建议 | `tests/refusal-advice.test.ts` | 破坏性命令（`del`/`rm`/`mv`/重定向/`git reset`）不给白名单建议、任意代码（`node -e`/`python -c`/`powershell -Command`/`bash -c`）指向脚本文件、普通命令给精确前缀、组合命令给拆分提示且**优先**（链里含任意代码或文件操作时两条提示都给） |
 | 硬任务 e2e | `scripts/e2e-hard.mjs` | crew 线程 + 冷上下文子代理跨文件改动（done_criteria 按文件）、**必需**三个文件必须变化、`read` 与 `bash` 成功且文件变更（`write` 或 `edit`，分别统计次数）、失败调用带完整原因、compaction 如实报告、门禁 ff 合并后仍绿；默认要求 crew 真的派子代理（`--no-delegate` 接受自己干完、仍验三文件与门禁）；额外文件按位置判：`tests/` 下的打印 warning 不判失败（真模型留下过 `tests/_tmp_check.test.js`），`src/` 下的直接失败，其他地方忽略；`allowedCommands` 含 `npm test`/`node --test`/`npx vitest run`，被拒时打印**完整命令**与「该往哪个配置项加哪一条」，失败汇总再重复一次并写 `<temp>/refusals.txt`（一行一条完整命令）；失败时保留临时仓库并打印路径，`--keep` 成功也保留；`HARNESS_E2E_HARD_SCENARIO=write-only` 是「三个 write、没有 edit、先失败一次 bash、再被拒一次」的真模型形状回归，`=extra-test-file` 是「留下临时测试文件」的那一种 |
 | MCP | `tests/mcp.test.ts` + `tests/fixtures/fake-mcp-server.mjs` | stdio 全链路、默认 ask 与前缀规则、崩溃隔离、超时、http SSE、Agent 调用 |

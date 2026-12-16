@@ -495,6 +495,60 @@ try {
     rmSync(approvalDir, { recursive: true, force: true });
   }
 
+  // Paths: a green suite is not permission to merge scratch files. The gate refuses
+  // a branch that touches anything outside allowedPaths, and says which commit did.
+  const pathsDir = mkdtempSync(join(tmpdir(), "harness-e2e-paths-"));
+  try {
+    writeFileSync(join(pathsDir, "package.json"), `${JSON.stringify({ name: "paths-stage", private: true, scripts: { test: "node --test" } }, null, 2)}\n`);
+    writeFileSync(join(pathsDir, "README.md"), "# paths\n");
+    git(pathsDir, "init", "-q", "-b", "main");
+    git(pathsDir, "add", ".");
+    git(pathsDir, "commit", "-qm", "base");
+    git(pathsDir, "checkout", "-q", "-b", "feature");
+    mkdirSync(join(pathsDir, "src"), { recursive: true });
+    writeFileSync(join(pathsDir, "src", "feature.js"), "export const ok = true;\n");
+    git(pathsDir, "add", ".");
+    git(pathsDir, "commit", "-qm", "feat: add src/feature.js");
+    writeFileSync(join(pathsDir, "_tmp_check.mjs"), "console.log('scratch');\n");
+    git(pathsDir, "add", ".");
+    git(pathsDir, "commit", "-qm", "chore: scratch file, do not merge this");
+    const baseBefore = git(pathsDir, "rev-parse", "main");
+    const reachable = git(pathsDir, "status", "--porcelain");
+    if (reachable !== "") fail(`the paths fixture is dirty before the gate runs:\n${reachable}`);
+
+    const pathsSession = new SessionStore(config.sessionDir).create({
+      workspace: pathsDir,
+      provider: provider.id,
+      model: provider.model,
+    });
+    const pathsGate = new ChangeGate({
+      remote: new LocalGateRemote({ workspace: pathsDir, checks: [{ name: "paths-suite", command: "node --test" }] }),
+      session: pathsSession,
+      allowedPaths: ["src/**", "tests/**", "docs/**"],
+    });
+    const head = git(pathsDir, "rev-parse", "HEAD");
+    await pathsGate.approve({ branch: "feature", sha: head, approver: "e2e-hard", ttlSeconds: 900 });
+    let refusal;
+    try {
+      await pathsGate.merge({ branch: "feature", base: "main" });
+    } catch (error) {
+      refusal = error;
+    }
+    if (refusal === undefined) fail("the gate merged _tmp_check.mjs into main; allowedPaths was not enforced");
+    if (refusal.code !== "gate_path_not_allowed") {
+      fail(`the gate refused for the wrong reason: ${refusal.code ?? "(no code)"} ${refusal.message}`);
+    }
+    if (!refusal.message.includes("_tmp_check.mjs")) fail(`the refusal does not name the file: ${refusal.message}`);
+    if (!refusal.message.includes("src/feature.js")) {
+      // src/feature.js is allowed, so it must NOT be listed as a violation.
+      say("      (allowedPaths: the allowed file was not listed, as expected)");
+    }
+    if (git(pathsDir, "rev-parse", "main") !== baseBefore) fail("main moved even though the gate refused the merge");
+    say(`[paths] gate refused a branch that adds a scratch file: ${refusal.message}`);
+  } finally {
+    rmSync(pathsDir, { recursive: true, force: true });
+  }
+
   say("e2e hard ok");
   process.exitCode = 0;
 } catch (error) {

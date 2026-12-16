@@ -15,7 +15,7 @@ import {
   type ThreadRunner,
   type UntrackedFile,
 } from "@harness/core";
-import { runThreadCommand, workspaceDirtyLine } from "@harness/cli/thread";
+import { runThreadCommand, workspaceDirtyHint, workspaceDirtyLine } from "@harness/cli/thread";
 import { readThreads, readTimeline } from "@harness/cli/web/board";
 import { createWorkspace, testConfig, type TestWorkspace } from "./helpers.js";
 
@@ -166,6 +166,21 @@ describe("workspace_dirty", () => {
 
     expect(runtime.getStatus(thread.id).status).not.toBe("failed");
     expect(runtime.getThread(thread.id).events.some((event) => event.type === "workspace_dirty")).toBe(false);
+  });
+
+  it("warns when a file will be merged and is either scratch or outside allowedPaths", async () => {
+    const written = await runOne([toolTurn("w1", "write", { path: "src/format.js", content: "x\n" }), textTurn("done")]);
+    // Allowed tree, ordinary name: nothing to warn about.
+    expect(workspaceDirtyHint(written.events, ["src/**", "tests/**"])).toBeUndefined();
+
+    const scratch = await runOne([toolTurn("w1", "write", { path: "_tmp_peek.mjs", content: "x\n" }), textTurn("done")]);
+    expect(workspaceDirtyHint(scratch.events, ["src/**", "tests/**"])).toContain("these files will be merged too");
+    // ...and the same file is a warning even when nothing is configured to check.
+    expect(workspaceDirtyHint(scratch.events, [])).toContain("move scratch files under .harness/tmp/");
+
+    const outside = await runOne([toolTurn("w1", "write", { path: "scripts/migrate.mjs", content: "x\n" }), textTurn("done")]);
+    expect(workspaceDirtyHint(outside.events, ["src/**", "tests/**"])).toContain("these files will be merged too");
+    expect(workspaceDirtyHint(outside.events, [])).toBeUndefined();
   });
 
   it("shows tool-written files in the CLI output and shell files as a warning on the timeline", async () => {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { artifactSchema } from "../artifacts/types.js";
 import { costSchema, type CostInfo } from "../cost.js";
+import { WORKSPACE_CONVENTIONS } from "../thread/conventions.js";
 
 export const CREW_PROTOCOL_VERSION = 1 as const;
 
@@ -68,6 +69,7 @@ export const CREW_SYSTEM_PROMPT = [
   "Work inside your own workspace and return one final conclusion.",
   "The captain consumes only your structured Report, not your intermediate steps.",
   "If you need a decision the Task cannot settle, call raise_ask; do not put a question in your conclusion.",
+  ...WORKSPACE_CONVENTIONS,
 ].join("\n");
 
 export function renderCrewBrief(task: CrewTask): string {

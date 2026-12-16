@@ -15,6 +15,18 @@ export interface GateCheckSummary {
   results: GateCheckResult[];
 }
 
+export interface GateChangedFile {
+  path: string;
+  /** Commit that introduced the path on the branch, when the adapter can say. */
+  commit?: string;
+  subject?: string;
+}
+
+export interface GatePathOrigin {
+  commit: string;
+  subject?: string;
+}
+
 export interface GateOpenResult {
   branch: string;
   base: string;
@@ -62,6 +74,14 @@ export interface GateRemote {
   checks(input: { branch: string; sha: string }): Promise<GateCheckSummary>;
   approve(input: GateApproveInput): GateApproval | Promise<GateApproval>;
   merge(input: GateMergeInput): GateMergeResult | Promise<GateMergeResult>;
+  /** Paths this branch changes relative to base; needed to enforce allowedPaths. */
+  changedFiles?(
+    input: { branch: string; base: string },
+  ): Array<string | GateChangedFile> | Promise<Array<string | GateChangedFile>>;
+  /** Which commit on this branch touched `path`; asked only when explaining a refusal. */
+  pathOrigin?(
+    input: { branch: string; base: string; path: string },
+  ): GatePathOrigin | undefined | Promise<GatePathOrigin | undefined>;
   close(input: { branch: string; reason: string }): void | Promise<void>;
 }
 

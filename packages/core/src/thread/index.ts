@@ -18,6 +18,7 @@ export {
   type UntrackedOrigin,
   type UntrackedPath,
 } from "./dirty.js";
+export { WORKSPACE_CONVENTIONS } from "./conventions.js";
 export {
   Thread,
   ThreadStore,

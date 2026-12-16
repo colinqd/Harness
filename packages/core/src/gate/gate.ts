@@ -1,5 +1,6 @@
 import { HarnessError } from "../errors.js";
 import type { Session } from "../session/store.js";
+import { checkAllowedPaths, type PathViolation } from "./allowed-paths.js";
 import type {
   GateApproval,
   GateCheckSummary,
@@ -14,6 +15,11 @@ export interface ChangeGateOptions {
   session?: Session;
   now?: () => Date;
   approvalTtlSeconds?: number;
+  /**
+   * Glob list of paths this branch may touch; empty means "do not check". A merge
+   * that would bring in anything else is refused with gate_path_not_allowed.
+   */
+  allowedPaths?: readonly string[];
 }
 
 const DEFAULT_APPROVAL_TTL_SECONDS = 15 * 60;
@@ -27,6 +33,7 @@ export class ChangeGate {
   private session?: Session;
   private readonly now: () => Date;
   private readonly approvalTtlSeconds: number;
+  private readonly allowedPaths: readonly string[];
   private readonly approvals = new Map<string, GateApproval>();
   private readonly merged: GateMergedRecord[] = [];
 
@@ -35,6 +42,7 @@ export class ChangeGate {
     this.session = options.session;
     this.now = options.now ?? (() => new Date());
     this.approvalTtlSeconds = options.approvalTtlSeconds ?? DEFAULT_APPROVAL_TTL_SECONDS;
+    this.allowedPaths = (options.allowedPaths ?? []).filter((pattern) => pattern.trim() !== "");
   }
 
   /** Rebuild approval tokens from gate_approved events in a session log. */
@@ -129,6 +137,9 @@ export class ChangeGate {
         "gate_checks_failed",
       );
     }
+    // What the branch adds matters as much as whether the suite is green: a merge
+    // that carries scratch files into main is a failure nobody tested for.
+    await this.enforceAllowedPaths(input);
     const merged = await this.remote.merge({ branch: input.branch, base: input.base, sha: opened.sha });
     const record: GateMergedRecord = {
       branch: merged.branch,
@@ -150,6 +161,42 @@ export class ChangeGate {
       checks: record.checks,
     });
     return merged;
+  }
+
+  private async enforceAllowedPaths(input: { branch: string; base: string }): Promise<void> {
+    if (this.allowedPaths.length === 0) return;
+    if (typeof this.remote.changedFiles !== "function") {
+      throw new HarnessError(
+        `the ${this.remote.kind} gate cannot list changed files, so allowedPaths cannot be enforced`,
+        "gate_path_not_allowed",
+      );
+    }
+    const changed = await this.remote.changedFiles(input);
+    const report = checkAllowedPaths(changed, this.allowedPaths);
+    if (report.ok) return;
+    const explained: string[] = [];
+    for (const violation of report.violations) {
+      explained.push(await this.explainViolation(input, violation));
+    }
+    throw new HarnessError(
+      `branch ${input.branch} changes paths outside allowedPaths [${this.allowedPaths.join(", ")}]: ${explained.join(", ")}`,
+      "gate_path_not_allowed",
+    );
+  }
+
+  private async explainViolation(
+    input: { branch: string; base: string },
+    violation: PathViolation,
+  ): Promise<string> {
+    const inline = violation.commit ? { commit: violation.commit, subject: violation.subject } : undefined;
+    const origin =
+      inline ??
+      (typeof this.remote.pathOrigin === "function"
+        ? await this.remote.pathOrigin({ ...input, path: violation.path })
+        : undefined);
+    if (!origin) return violation.path;
+    const subject = origin.subject ? ` "${origin.subject}"` : "";
+    return `${violation.path} (from ${origin.commit.slice(0, 7)}${subject})`;
   }
 
   async close(branch: string, reason: string): Promise<void> {

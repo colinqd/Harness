@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { artifactSchema } from "../artifacts/types.js";
 import { EMPTY_COST, costSchema, type CostInfo } from "../cost.js";
+import { WORKSPACE_CONVENTIONS } from "../thread/conventions.js";
 
 export type SubagentCost = CostInfo;
 
@@ -33,6 +34,7 @@ export const SUBAGENT_SYSTEM_PROMPT = [
   "Your context starts from the Task only; you cannot see the parent thread's messages.",
   "Work inside the shared workspace and return one final conclusion.",
   "The parent only consumes your structured Report, not your intermediate steps.",
+  ...WORKSPACE_CONVENTIONS,
 ].join("\n");
 
 export function renderSubagentTask(input: SpawnSubagentArgs): string {

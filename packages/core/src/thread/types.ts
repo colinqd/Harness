@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EMPTY_COST, costSchema, tokensOf, type CostInfo } from "../cost.js";
 import type { Usage } from "../types.js";
+import { WORKSPACE_CONVENTIONS } from "./conventions.js";
 
 export const THREAD_STATUSES = ["working", "waiting", "idle", "failed", "archived"] as const;
 export type ThreadStatus = (typeof THREAD_STATUSES)[number];
@@ -76,4 +77,5 @@ export const CHILD_SYSTEM_PROMPT = [
   "You only see the Task below; you do not see the parent thread's context.",
   "Work inside your own workspace and return a concise conclusion.",
   "Do not stream progress to the parent; the parent consumes only your final Report.",
+  ...WORKSPACE_CONVENTIONS,
 ].join("\n");
