@@ -5,13 +5,22 @@
  *
  *   node scripts/e2e-hard.mjs            # scripted mock provider, offline, CI-safe
  *   node scripts/e2e-hard.mjs --real     # real model from OPENAI_* (prints real cost)
+ *   node scripts/e2e-hard.mjs --keep     # keep the temp repo even when the run passes
+ *
+ * A failing run always keeps its temp repo and prints the path, so the session
+ * log of a real-model failure is still there to read afterwards.
  *
  * Flow: a green baseline repo → a crew thread whose done_criteria name one file
  * each → the subagent adds src/format.js, wires it into src/index.js and covers
  * it with tests/format.test.js → assert exactly three files changed, the suite is
- * green, the run log shows read/write/edit/bash, and context compaction is
- * reported as it actually happened → gate approve + fast-forward → post-merge
- * green.
+ * green, the run log shows a read, a file change (write or edit) and a bash call,
+ * and context compaction is reported as it actually happened → gate approve +
+ * fast-forward → post-merge green.
+ *
+ * `HARNESS_E2E_HARD_SCENARIO=write-only` scripts a different mock run: it creates
+ * every file with `write` (no `edit`) and fails one bash call first, which is the
+ * shape a real model actually produced. It exists so the write-or-edit rule and
+ * the failure rendering stay tested without a key.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -22,11 +31,15 @@ import { explainProviderFailure, modelFromArgv, providerForE2E, providerLine } f
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const real = process.argv.includes("--real");
+const keep = process.argv.includes("--keep") || Boolean(process.env.HARNESS_E2E_KEEP);
+const scenario = process.env.HARNESS_E2E_HARD_SCENARIO ?? "scripted";
 const dir = mkdtempSync(join(tmpdir(), "harness-e2e-hard-"));
 const say = (message) => process.stdout.write(`${message}\n`);
 const fail = (message) => {
   throw new Error(message);
 };
+/** Tool results of the crew workspace, filled in during the run so the catch block can report them. */
+let runLog = [];
 
 const gitConfig = join(dir, "gitconfig");
 writeFileSync(
@@ -155,9 +168,10 @@ try {
   // exercise real compaction without a 64k-token conversation.
   const tokenBudget = real ? setup.config.tokenBudget : 1_000;
   const config = { ...setup.config, tokenBudget, safety: { mode: "permissive", source: "cli" } };
-  const provider = real ? setup.provider : new MockProvider({ turns: scriptedRefactor() });
+  const provider = real ? setup.provider : new MockProvider({ turns: scriptedPlan(scenario) });
   say(providerLine(setup, real));
   say(`workspace: ${dir}${real ? "" : ` · tokenBudget ${tokenBudget} (mock only, to exercise compaction)`}`);
+  if (!real && scenario !== "scripted") say(`scenario: ${scenario} (mock only; regression shape of a --real run)`);
 
   // 3. a crew thread owns the job; its done_criteria name one file each ------
   const runtime = new ThreadRuntime({ workspaceRoot: dir });
@@ -182,20 +196,41 @@ try {
   // 4. the subagent (or, with --real, the crew itself) must have used tools --
   const sessions = new SessionStore(config.sessionDir);
   const allSessions = sessions.list().filter((info) => info.workspace === thread.workspace);
-  const toolCalls = [];
   for (const info of allSessions) {
     for (const event of sessions.resume(info.id).events) {
-      if (event.type === "tool_result") toolCalls.push({ session: info.id, name: event.name, ok: event.ok });
+      if (event.type === "tool_result") {
+        runLog.push({
+          session: info.id,
+          name: event.name,
+          ok: event.ok,
+          // A failed call is only diagnosable with its reason next to it.
+          ...(event.ok ? {} : { detail: failureDetail(event.name, event.content) }),
+        });
+      }
       if (event.type === "subagent_spawned" || event.type === "subagent_report") spawns += 1;
     }
   }
-  const toolNames = toolCalls.map((call) => `${call.name}${call.ok ? "" : "(failed)"}`);
-  for (const required of ["read", "write", "edit", "bash"]) {
-    if (!toolCalls.some((call) => call.name === required && call.ok)) {
+  const count = (name) => runLog.filter((call) => call.name === name && call.ok).length;
+  const toolNames = runLog.map((call) => `${call.name}${call.ok ? "" : `(failed: ${call.detail})`}`);
+  const edits = count("edit");
+  const writes = count("write");
+  // A model may create a file with either tool: what matters is that a file change
+  // happened, not which of the two spellings it chose. `read` and `bash` are still
+  // required, because a change nobody read and nothing ran is not evidence.
+  for (const required of ["read", "bash"]) {
+    if (count(required) === 0) {
       fail(`no successful ${required} call in the run log; tool calls were [${toolNames.join(", ")}]`);
     }
   }
-  say(`[3/9] run log: ${toolNames.join(" → ")}${spawns > 0 ? ` · ${spawns} subagent event(s)` : ""}`);
+  if (edits + writes === 0) {
+    fail(
+      `no successful file change in the run log (write ×${writes}, edit ×${edits}); tool calls were [${toolNames.join(", ")}]`,
+    );
+  }
+  say(
+    `[3/9] run log: ${toolNames.join(" → ")}${spawns > 0 ? ` · ${spawns} subagent event(s)` : ""}\n` +
+      `      file changes: write ×${writes} · edit ×${edits}${edits === 0 ? " (created files with write, not edit)" : ""}`,
+  );
   if (real && spawns === 0) {
     say("      --real: the crew did the edits itself (no subagent this run); the file and test assertions below still apply");
   }
@@ -307,11 +342,50 @@ try {
   say("e2e hard ok");
   process.exitCode = 0;
 } catch (error) {
+  const failed = runLog.filter((call) => !call.ok);
+  if (failed.length > 0) {
+    process.stderr.write("\nfailed tool calls:\n");
+    for (const call of failed) process.stderr.write(`  ${call.name} (${call.session.slice(-8)}): ${call.detail}\n`);
+  }
   process.stderr.write(`\ne2e hard failed: ${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;
 } finally {
-  if (!process.env.HARNESS_E2E_KEEP) rmSync(dir, { recursive: true, force: true });
-  else process.stdout.write(`kept workspace: ${dir}\n`);
+  // A failure with no log to read is not diagnosable: keep the repo, print where.
+  if (process.exitCode === 1 || keep) {
+    process.stdout.write(`kept workspace: ${dir}\n  sessions: ${join(dir, ".harness", "sessions")}\n`);
+  } else {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function firstLine(text, limit = 80) {
+  const line = text.split(/\r?\n/).find((value) => value.trim() !== "") ?? "(no output)";
+  return line.length > limit ? `${line.slice(0, limit)}…` : line;
+}
+
+/**
+ * One-line reason for a failed tool call. `bash` results start with `exit code:
+ * N` and then stdout/stderr sections; the useful part is the line that names the
+ * error, not the first line of trace noise.
+ */
+function failureDetail(name, content) {
+  // TAP output escapes backslashes, so the workspace path appears doubled there.
+  const text = String(content ?? "")
+    .split(dir.replaceAll("\\", "\\\\"))
+    .join("<ws>")
+    .split(dir)
+    .join("<ws>");
+  const reason = () => {
+    const lines = text
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/^#\s+/, ""))
+      .filter((line) => line !== "" && !line.startsWith("---") && !/^exit code:/.test(line));
+    const picked = lines.find((line) => /\b(error|not ok|failed|failure|cannot|找不到)\b/i.test(line)) ?? lines[0] ?? "(no output)";
+    return picked.length > 60 ? `${picked.slice(0, 60)}…` : picked;
+  };
+  if (name !== "bash") return reason();
+  const code = /^exit code: (\S+)/.exec(text)?.[1];
+  return code ? `exit ${code}: ${reason()}` : reason();
 }
 
 /** Build the workspace packages so `@harness/core` resolves to current code, not a stale dist. */
@@ -342,11 +416,117 @@ function distIsStale() {
 }
 
 /**
+/**
  * The mock crew's plan, in provider order: the crew delegates first, the
  * subagent's turns are consumed while the crew awaits its Report, then the crew
  * writes its conclusion. done_criteria per file is what the subagent is held to.
  */
+function scriptedPlan(name) {
+  return name === "write-only" ? scriptedWriteOnly() : scriptedRefactor();
+}
+
 function scriptedRefactor() {
+  const { text, call, formatSource, formatTest } = scriptedPieces();
+  return [
+    spawnCall(),
+    call("e2e-hard-read-words", "read", { path: "src/words.js" }),
+    call("e2e-hard-read", "read", { path: "src/index.js" }),
+    call("e2e-hard-write-format", "write", { path: "src/format.js", content: formatSource }),
+    call("e2e-hard-edit", "edit", {
+      path: "src/index.js",
+      old_string: [
+        "export function greet(name) {",
+        "  const title = name.charAt(0).toUpperCase() + name.slice(1);",
+        "  return \`hi \${title}\`;",
+        "}",
+      ].join("\n"),
+      new_string: [
+        'import { formatName } from "./format.js";',
+        "",
+        "export function greet(name) {",
+        "  return \`hi \${formatName(name)}\`;",
+        "}",
+      ].join("\n"),
+    }),
+    call("e2e-hard-write-test", "write", { path: "tests/format.test.js", content: formatTest }),
+    call("e2e-hard-bash", "bash", { command: "npm test 2>&1 | tail -20", timeout_ms: 120_000 }),
+    text("src/format.js now owns formatName, greet() uses it, and tests/format.test.js covers both; npm test is green."),
+    conclusionText(),
+  ];
+}
+
+/**
+ * The shape a real model actually produced: list, reads, then three \`write\`
+ * calls and no \`edit\`, with a failed bash on the way. It keeps the write-or-edit
+ * rule and the "(failed: <first line>)" rendering tested without a key.
+ */
+function scriptedWriteOnly() {
+  const { text, call, formatSource, formatTest } = scriptedPieces();
+  const indexSource = [
+    'import { formatName } from "./format.js";',
+    "",
+    "export function greet(name) {",
+    "  return \`hi \${formatName(name)}\`;",
+    "}",
+    "",
+  ].join("\n");
+  return [
+    spawnCall(),
+    call("e2e-hard-list", "list", { path: "." }),
+    // Node 22 rejects a directory for --test: this is the failure a model hits when
+    // it guesses the command instead of running the package's own test script.
+    call("e2e-hard-bash-dir", "bash", { command: "node --test tests/", timeout_ms: 120_000 }),
+    call("e2e-hard-read-words", "read", { path: "src/words.js" }),
+    call("e2e-hard-read", "read", { path: "src/index.js" }),
+    call("e2e-hard-write-format", "write", { path: "src/format.js", content: formatSource }),
+    call("e2e-hard-write-index", "write", { path: "src/index.js", content: indexSource }),
+    call("e2e-hard-write-test", "write", { path: "tests/format.test.js", content: formatTest }),
+    call("e2e-hard-bash", "bash", { command: "npm test 2>&1 | tail -20", timeout_ms: 120_000 }),
+    text("Wrote src/format.js, rewrote src/index.js to use it, added tests/format.test.js; npm test is green."),
+    conclusionText(),
+  ];
+}
+
+function spawnCall() {
+  return {
+    message: {
+      role: "assistant",
+      content: [
+        {
+          type: "tool_call",
+          id: "e2e-hard-spawn",
+          name: "spawn_subagent",
+          input: {
+            task: [
+              "In src/index.js greet() formats the name inline. Move that formatting into a new src/format.js",
+              "as formatName(name) that title-cases every word, then make greet() use it.",
+              "Add tests/format.test.js covering formatName and greet.",
+            ].join(" "),
+            done_criteria: TASK.done_criteria,
+            scope_out: TASK.scope_out,
+            max_steps: 12,
+          },
+        },
+      ],
+    },
+  };
+}
+
+function conclusionText() {
+  return {
+    message: {
+      role: "assistant",
+      content: [
+        {
+          type: "text",
+          text: "Extracted formatName into src/format.js, wired greet() to it, added tests/format.test.js; suite green.",
+        },
+      ],
+    },
+  };
+}
+
+function scriptedPieces() {
   const text = (value) => ({ message: { role: "assistant", content: [{ type: "text", text: value }] } });
   const call = (id, name, input) => ({ message: { role: "assistant", content: [{ type: "tool_call", id, name, input }] } });
   const formatSource = [
@@ -374,41 +554,7 @@ function scriptedRefactor() {
     "});",
     "",
   ].join("\n");
-  return [
-    call("e2e-hard-spawn", "spawn_subagent", {
-      task: [
-        "In src/index.js greet() formats the name inline. Move that formatting into a new src/format.js",
-        "as formatName(name) that title-cases every word, then make greet() use it.",
-        "Add tests/format.test.js covering formatName and greet.",
-      ].join(" "),
-      done_criteria: TASK.done_criteria,
-      scope_out: TASK.scope_out,
-      max_steps: 12,
-    }),
-    call("e2e-hard-read-words", "read", { path: "src/words.js" }),
-    call("e2e-hard-read", "read", { path: "src/index.js" }),
-    call("e2e-hard-write-format", "write", { path: "src/format.js", content: formatSource }),
-    call("e2e-hard-edit", "edit", {
-      path: "src/index.js",
-      old_string: [
-        "export function greet(name) {",
-        "  const title = name.charAt(0).toUpperCase() + name.slice(1);",
-        "  return `hi ${title}`;",
-        "}",
-      ].join("\n"),
-      new_string: [
-        'import { formatName } from "./format.js";',
-        "",
-        "export function greet(name) {",
-        '  return `hi ${formatName(name)}`;',
-        "}",
-      ].join("\n"),
-    }),
-    call("e2e-hard-write-test", "write", { path: "tests/format.test.js", content: formatTest }),
-    call("e2e-hard-bash", "bash", { command: "npm test 2>&1 | tail -20", timeout_ms: 120_000 }),
-    text("src/format.js now owns formatName, greet() uses it, and tests/format.test.js covers both; npm test is green."),
-    text("Extracted formatName into src/format.js, wired greet() to it, added tests/format.test.js; suite green."),
-  ];
+  return { text, call, formatSource, formatTest };
 }
 
 function testCount(output) {

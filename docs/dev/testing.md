@@ -23,7 +23,7 @@
 | CLI 模型解析 | `tests/cli-model-paths.test.ts` | thread/crew 走同一工厂、检测模型写进事件、403 → failed |
 | 自动化服务定义 | `tests/service.test.ts` | systemd/launchd/schtasks 关键字段、非支持平台报错、`--write` 不覆盖 |
 | 并行 e2e | `scripts/e2e-parallel.mjs` | 3 线程并行各自 worktree、逐个门禁合并、同文件第二次合并必须被拒 |
-| 硬任务 e2e | `scripts/e2e-hard.mjs` | crew 线程 + 冷上下文子代理跨文件改动（done_criteria 按文件）、恰好三个文件变化、read/write/edit/bash 全落日志、compaction 如实报告、门禁 ff 合并后仍绿 |
+| 硬任务 e2e | `scripts/e2e-hard.mjs` | crew 线程 + 冷上下文子代理跨文件改动（done_criteria 按文件）、恰好三个文件变化、`read` 与 `bash` 成功且文件变更（`write` 或 `edit`，分别统计次数）、失败调用带原因（`bash(failed: exit 1: …)`）、compaction 如实报告、门禁 ff 合并后仍绿；失败时保留临时仓库并打印路径，`--keep` 成功也保留，`HARNESS_E2E_HARD_SCENARIO=write-only` 是「三个 write、没有 edit」的真模型形状回归 |
 | MCP | `tests/mcp.test.ts` + `tests/fixtures/fake-mcp-server.mjs` | stdio 全链路、默认 ask 与前缀规则、崩溃隔离、超时、http SSE、Agent 调用 |
 | Hooks | `tests/hooks.test.ts` | preToolUse 改写/拒绝、postToolUse 改写、userPrompt 上下文、抛异常与超时的 fail-closed、failOpen 放行 |
 | 技能 | `tests/skills.test.ts` + `tests/instructions.test.ts` | 三层优先级与来源、frontmatter 缺失报错、只注入索引、`when` 相关标注、`show` 正文、坏文件不牵连 |
