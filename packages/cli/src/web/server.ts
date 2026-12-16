@@ -7,8 +7,8 @@ import {
   sendMessage,
   type WebActionKind,
 } from "./actions.js";
-import { readAutomations, readMemory, readOverview, readThreadDetail, readThreads } from "./board.js";
-import { renderApp, renderNotFoundPage } from "./html.js";
+import { readAutomations, readBoard, readMemory, readOverview, readThreadDetail, readThreads } from "./board.js";
+import { renderApp, renderBoardPage, renderNotFoundPage } from "./html.js";
 
 export interface BoardServerOptions {
   workspace: string;
@@ -147,6 +147,18 @@ async function handle(request: IncomingMessage, response: ServerResponse, contex
       generatedAt: new Date().toISOString(),
     };
     sendJson(response, 200, context.writeToken === undefined ? body : { ...body, writable: true });
+    return;
+  }
+
+  if (path === "/board") {
+    const board = readBoard(context.workspace);
+    sendHtml(response, 200, renderBoardPage(board, { ...context, writable: context.writeToken !== undefined }));
+    return;
+  }
+
+  if (path === "/api/board") {
+    // Same reader as the page, so the JSON and the HTML can never disagree about a group.
+    sendJson(response, 200, readBoard(context.workspace));
     return;
   }
 

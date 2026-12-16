@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import {
   AutomationStore,
@@ -83,6 +84,31 @@ export interface BoardOverview {
   activity: { gate: ActivityEntry[]; automation: ActivityEntry[] };
 }
 
+/** One row of the /board view: every thread that shared a workspace, rolled up. */
+export interface WorkspaceGroup {
+  workspace: string;
+  /** Repository (or plain directory) name shown as the row title. */
+  repo: string;
+  /** Current git branch when the workspace is a checkout; absent otherwise. */
+  branch?: string;
+  kind: ThreadInfo["workspaceKind"];
+  threadIds: string[];
+  active: number;
+  needsYou: number;
+  cost: CostInfo;
+  costText: string;
+  lastActivity: string;
+}
+
+export interface BoardView {
+  workspace: string;
+  generatedAt: string;
+  groups: WorkspaceGroup[];
+  totals: { threads: number; active: number; needsYou: number; cost: CostInfo; text: string };
+  gate: ActivityEntry[];
+  automations: AutomationRow[];
+}
+
 export interface ThreadDetail {
   thread: ThreadRow;
   events: TimelineEntry[];
@@ -112,6 +138,93 @@ export function readNeedsYou(workspace: string, threads: ThreadRow[]): Record<st
 export function readDaemon(workspace: string): { running: boolean; lock: string } {
   const lock = join(workspace, ".harness", "automations.lock");
   return { running: existsSync(lock), lock };
+}
+
+/** Groups threads by workspace and adds the branch each checkout is on. */
+export function readBoard(workspace: string): BoardView {
+  const overview = readOverview(workspace);
+  const byWorkspace = new Map<string, ThreadRow[]>();
+  for (const thread of overview.threads) {
+    const key = resolve(thread.workspace);
+    const bucket = byWorkspace.get(key);
+    if (bucket) bucket.push(thread);
+    else byWorkspace.set(key, [thread]);
+  }
+
+  const branchCache = new Map<string, string | undefined>();
+  const groups: WorkspaceGroup[] = [];
+  for (const [path, rows] of [...byWorkspace.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const cost = rows.reduce<CostInfo>(
+      (total, row) => ({
+        tokens: total.tokens + row.cost.tokens,
+        tokensByKind: {
+          input: total.tokensByKind.input + row.cost.tokensByKind.input,
+          output: total.tokensByKind.output + row.cost.tokensByKind.output,
+          cached: total.tokensByKind.cached + row.cost.tokensByKind.cached,
+        },
+        ...(total.dollars !== undefined || row.cost.dollars !== undefined
+          ? { dollars: (total.dollars ?? 0) + (row.cost.dollars ?? 0) }
+          : {}),
+      }),
+      { tokens: 0, tokensByKind: { input: 0, output: 0, cached: 0 }, dollars: 0 },
+    );
+    if (!branchCache.has(path)) branchCache.set(path, readBranch(path));
+    const branch = branchCache.get(path);
+    groups.push({
+      workspace: path,
+      repo: repoName(path),
+      ...(branch ? { branch } : {}),
+      kind: rows[0]!.workspaceKind,
+      threadIds: rows.map((row) => row.id),
+      active: rows.filter((row) => row.status === "working" || row.status === "waiting").length,
+      needsYou: rows.reduce((total, row) => total + (overview.needsYou[row.id] ?? 0), 0),
+      cost,
+      costText: formatCost(cost),
+      lastActivity: rows.map((row) => row.updatedAt).sort().at(-1) ?? "",
+    });
+  }
+
+  const active = groups.reduce((total, group) => total + group.active, 0);
+  const needsYou = groups.reduce((total, group) => total + group.needsYou, 0);
+  return {
+    workspace,
+    generatedAt: new Date().toISOString(),
+    groups,
+    totals: { threads: overview.threads.length, active, needsYou, cost: overview.total.cost, text: overview.total.text },
+    gate: overview.activity.gate,
+    automations: overview.automations,
+  };
+}
+
+/** Branch of a checkout, read live; the log does not store it and inventing one would lie. */
+function readBranch(path: string): string | undefined {
+  try {
+    const result = spawnSync("git", ["-C", path, "rev-parse", "--abbrev-ref", "HEAD"], {
+      encoding: "utf8",
+      timeout: 5_000,
+      windowsHide: true,
+    });
+    const name = (result.stdout ?? "").trim();
+    if (result.status !== 0 || name === "" || name === "HEAD") return undefined;
+    return name;
+  } catch {
+    return undefined;
+  }
+}
+
+function repoName(path: string): string {
+  try {
+    const result = spawnSync("git", ["-C", path, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      timeout: 5_000,
+      windowsHide: true,
+    });
+    const root = (result.stdout ?? "").trim();
+    if (result.status === 0 && root !== "") return root.split(/[\\/]/).filter(Boolean).at(-1) ?? root;
+  } catch {
+    // fall through to the directory name
+  }
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 
 export function readThreads(workspace: string): ThreadRow[] {

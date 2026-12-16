@@ -1,4 +1,13 @@
-import type { ActivityEntry, AutomationRow, BoardOverview, ThreadDetail, ThreadRow, TimelineEntry } from "./board.js";
+import type {
+  ActivityEntry,
+  AutomationRow,
+  BoardOverview,
+  BoardView,
+  ThreadDetail,
+  ThreadRow,
+  TimelineEntry,
+  WorkspaceGroup,
+} from "./board.js";
 import type { OpenAsk } from "./actions.js";
 
 const FONTS = `--font-ui: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
@@ -39,6 +48,23 @@ a:hover { text-decoration: underline; }
 .topbar .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
 .topbar .value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 34ch; }
 .topbar .spacer { flex: 1; }
+.nav { display: flex; gap: 4px; }
+.nav a { padding: 3px 9px; border-radius: 999px; color: var(--muted); font-size: 12.5px; }
+.nav a:hover { background: var(--surface-2); text-decoration: none; }
+.nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+.board { display: flex; flex-direction: column; gap: 10px; }
+.ws { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.ws > summary { cursor: pointer; padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.ws .repo { font-weight: 600; }
+.ws .path { color: var(--muted); font-size: 11.5px; word-break: break-all; }
+.ws .stats { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.ws .body { padding: 4px 12px 12px; border-top: 1px solid var(--border); }
+.ws .body ul { margin: 6px 0 0; padding-left: 18px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 18px; }
+.card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 12px 14px; }
+.card h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.card table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.card td, .card th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
 
 .sidebar { border-right: 1px solid var(--border); background: var(--surface); overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .sidebar .filters { display: flex; gap: 8px; }
@@ -475,6 +501,7 @@ export function renderApp(data: AppData, meta: { host: string; port: number; wri
     `<div class="app">
   <header class="topbar">
     <h1>harness</h1>
+    ${renderNav("threads")}
     <div class="field"><span class="label">repo</span><span class="value mono" id="top-workspace">${escapeHtml(overview.workspace)}</span></div>
     <div class="field"><span class="label">model</span><span class="value mono" id="top-model">${escapeHtml(thread?.model ?? "—")}</span></div>
     <div class="field"><span class="label">cost</span><span class="value" id="top-cost">${escapeHtml(overview.total.text)}</span></div>
@@ -516,6 +543,10 @@ export function renderApp(data: AppData, meta: { host: string; port: number; wri
       <div class="timeline" id="timeline">
         ${selected ? selected.events.map(renderTimelineEntry).join("\n") : '<div class="empty">左侧选择一个线程，或运行 harness thread new "…"</div>'}
       </div>
+      <div class="cards">
+        <div class="card" id="automations"><h2>自动化</h2>${renderAutomationCard(overview.automations)}</div>
+        <div class="card" id="memory"><h2>记忆</h2>${renderMemoryCard(overview.memory)}</div>
+      </div>
     </div>
     ${
       writable
@@ -551,6 +582,87 @@ export function renderApp(data: AppData, meta: { host: string; port: number; wri
       script: CLIENT,
       bodyAttributes: `data-writable="${writable ? "true" : "false"}" data-thread="${escapeHtml(thread?.id ?? "")}"`,
     },
+  );
+}
+
+const BOARD_CLIENT = String.raw`
+const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
+const live = () => document.getElementById('live');
+function badge(text, cls) { return el('span', cls || 'badge', text); }
+function groupNode(group) {
+  const wrap = el('details', 'ws');
+  const summary = el('summary');
+  const title = el('div');
+  title.append(el('div', 'repo', group.repo), el('div', 'path', group.workspace));
+  const meta = el('div', 'path');
+  meta.textContent = group.branch ? group.branch + ' · ' + group.kind : group.kind;
+  const stats = el('div', 'stats');
+  stats.append(badge(group.active + ' active', group.active > 0 ? 'badge info' : 'badge'));
+  if (group.needsYou > 0) stats.append(badge(group.needsYou + ' needs you', 'badge err'));
+  stats.append(badge(group.costText || '—'), el('span', 'muted', 'updated ' + String(group.lastActivity).replace('T', ' ').slice(5, 16)));
+  summary.append(title, meta, stats);
+  const body = el('div', 'body');
+  const list = el('ul');
+  for (const id of group.threadIds) {
+    const li = el('li');
+    const link = el('a', 'mono', id);
+    link.href = '/t/' + encodeURIComponent(id);
+    li.append(link);
+    list.append(li);
+  }
+  body.append(list);
+  wrap.append(summary, body);
+  return wrap;
+}
+async function refresh() {
+  try {
+    const data = await (await fetch('/api/board', { cache: 'no-store' })).json();
+    const rows = document.getElementById('board-rows');
+    if (rows) rows.replaceChildren(...data.groups.map(groupNode));
+    const totals = document.getElementById('board-totals');
+    if (totals) totals.textContent = data.totals.threads + ' threads · ' + data.totals.active + ' active · ' + data.totals.needsYou + ' needs you · ' + data.totals.text;
+    if (live()) { live().className = 'badge ok'; live().textContent = 'live · ' + new Date().toLocaleTimeString(); }
+  } catch (error) {
+    if (live()) { live().className = 'badge err'; live().textContent = 'refresh failed: ' + error.message; }
+  }
+}
+refresh().catch(() => {});
+setInterval(() => { refresh().catch(() => {}); }, 3000);
+`;
+
+export function renderBoardPage(data: BoardView, meta: { host: string; port: number; writable?: boolean }): string {
+  const rows = data.groups.map(renderWorkspaceGroup).join("\n");
+  return page(
+    "board · harness",
+    `<div class="app">
+  <header class="topbar">
+    <h1>harness</h1>
+    ${renderNav("board")}
+    <div class="field"><span class="label">repo</span><span class="value mono">${escapeHtml(data.workspace)}</span></div>
+    <span class="spacer"></span>
+    <span class="badge">${escapeHtml(meta.writable ? "read + write" : "read-only")}</span>
+    <span class="badge" id="live">starting</span>
+  </header>
+  <aside class="sidebar">
+    <div class="group-title"><span>board</span><span>${data.groups.length}</span></div>
+    <div class="muted" style="font-size:12px">按 workspace 聚合：仓库、分支、活跃线程、成本、最近活动、待你决定；展开看该 workspace 下的线程。</div>
+    <div class="muted" style="font-size:12px;margin-top:10px">写操作只在单线程详情页（/t/&lt;id&gt;），看板不暴露任何写入口。</div>
+  </aside>
+  <main class="main">
+    <div class="main-head">
+      <h2>任务看板</h2>
+      <div class="meta"><span id="board-totals">${data.totals.threads} threads · ${data.totals.active} active · ${data.totals.needsYou} needs you · ${escapeHtml(data.totals.text)}</span></div>
+    </div>
+    <div class="main-body">
+      <div class="board" id="board-rows">${rows || '<div class="empty" id="board-empty">还没有线程：harness thread new "…" 或 harness crew new "…" 之后这里会按 workspace 分组</div>'}</div>
+      <div class="cards">
+        <div class="card">${renderGateCard(data.gate)}</div>
+        <div class="card">${renderAutomationCard(data.automations)}</div>
+      </div>
+    </div>
+  </main>
+</div>`,
+    { script: BOARD_CLIENT },
   );
 }
 
@@ -609,6 +721,69 @@ function renderSidebarRow(thread: ThreadRow, group: string): string {
   )}</span><span class="meta"><span>${escapeHtml(thread.model || "—")}</span><span>${escapeHtml(
     thread.costText,
   )}</span><span>${escapeHtml(thread.updatedAt.replace("T", " ").slice(5, 16))}</span></span></span></button></li>`;
+}
+
+function renderNav(active: "threads" | "board"): string {
+  const link = (href: string, label: string, key: string): string =>
+    `<a href="${href}" aria-current="${active === key ? "page" : "false"}">${label}</a>`;
+  return `<nav class="nav" aria-label="主导航">${link("/", "线程", "threads")}${link("/board", "看板", "board")}${link("/#automations", "自动化", "automations")}${link("/#memory", "记忆", "memory")}</nav>`;
+}
+
+function renderWorkspaceGroup(group: WorkspaceGroup): string {
+  const meta = group.branch ? `${escapeHtml(group.branch)} · ${escapeHtml(group.kind)}` : escapeHtml(group.kind);
+  const stats = [
+    `<span class="badge ${group.active > 0 ? "info" : ""}">${group.active} active</span>`,
+    group.needsYou > 0 ? `<span class="badge err">${group.needsYou} needs you</span>` : "",
+    `<span class="badge">${escapeHtml(group.costText || "—")}</span>`,
+    `<span class="muted">updated ${escapeHtml(group.lastActivity.replace("T", " ").slice(5, 16))}</span>`,
+  ]
+    .filter(Boolean)
+    .join("");
+  const threads = group.threadIds
+    .map((id) => `<li><a class="mono" href="/t/${encodeURIComponent(id)}">${escapeHtml(id)}</a></li>`)
+    .join("");
+  return `<details class="ws"><summary>
+  <div><div class="repo">${escapeHtml(group.repo)}</div><div class="path">${escapeHtml(group.workspace)}</div></div>
+  <div class="path">${meta}</div>
+  <div class="stats">${stats}</div>
+</summary><div class="body"><ul>${threads}</ul></div></details>`;
+}
+
+function renderGateCard(entries: ActivityEntry[]): string {
+  const body =
+    entries.length === 0
+      ? '<div class="empty">还没有批准或合并记录</div>'
+      : `<table><tbody>${entries
+          .map(
+            (entry) =>
+              `<tr><td>${escapeHtml(entry.at.replace("T", " ").slice(5, 16))}</td><td>${escapeHtml(entry.type)}</td><td>${escapeHtml(entry.summary)}</td></tr>`,
+          )
+          .join("")}</tbody></table>`;
+  return `<h2>门禁</h2>${body}`;
+}
+
+function renderAutomationCard(rows: AutomationRow[]): string {
+  return rows.length === 0
+    ? '<h2>自动化</h2><div class="empty">还没有自动化</div>'
+    : `<h2>自动化</h2><table><tbody>${rows
+        .map(
+          (row) =>
+            `<tr><td>${escapeHtml(row.id)}<div class="muted">${escapeHtml(row.prompt)}</div></td><td>${escapeHtml(row.spec)}${
+              row.enabled ? "" : ' <span class="badge">paused</span>'
+            }</td><td>next ${escapeHtml(row.nextRunAt)}${row.lastRunAt ? `<div class="muted">last ${escapeHtml(row.lastRunAt)}</div>` : ""}</td></tr>`,
+        )
+        .join("")}</tbody></table>`;
+}
+
+function renderMemoryCard(entries: { id: string; text: string; tags: string[]; createdAt: string }[]): string {
+  return entries.length === 0
+    ? '<h2>记忆</h2><div class="empty">还没有记忆条目</div>'
+    : `<h2>记忆</h2><table><tbody>${entries
+        .map(
+          (entry) =>
+            `<tr><td>${escapeHtml(entry.text)}<div class="muted">${escapeHtml(entry.id)} · ${escapeHtml(entry.createdAt)}</div></td></tr>`,
+        )
+        .join("")}</tbody></table>`;
 }
 
 function renderHeadMeta(thread: ThreadRow | undefined, overview: BoardOverview): string {

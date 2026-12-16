@@ -70,10 +70,20 @@ stop         Ctrl+C
 | `GET /t/<id>` | 单线程：未决 ask 卡片 + 时间线（线程事件 + 在该工作区跑过的会话事件，按时间升序） |
 | `GET /api/threads` | `{ threads, generatedAt }`，每行 `{id,title,status,model,parentId?,workspace,workspaceKind,updatedAt,events,cost,costText}` |
 | `GET /api/threads/<id>` | `{ thread, events, asks }`；`asks` 是尚未被 `ask_resolved` 结掉的 `{askId,title,context,options,recommended?,at}` |
+| `GET /board` | 任务看板：按 workspace 分组（仓库 / 分支 / 线程数 / 活跃 / 待你决定 / 成本 / 最近活动），每组可展开看线程 |
+| `GET /api/board` | `{ workspace, generatedAt, groups, totals, gate, automations }`，每组 `{workspace,repo,branch?,kind,threadIds,active,needsYou,cost,costText,lastActivity}` |
 | `GET /api/automations` | `{ automations }` |
 | `GET /api/memory` | `{ entries }` |
 
 页面 3 秒轮询这些 JSON 接口：首屏服务端渲染，之后客户端用 DOM API + `textContent` 重建（刷新路径本身不拼 HTML）。写模式下打开写入口后，操作成功会立刻重取一次，所以状态变化在一个轮询周期内就能看到。
+
+### 看板（`/board`）与线程页的分工
+
+- `/` 回答「现在这个线程在干什么」，`/board` 回答「我有几个工作区、各自堆了多少活」。看板按 `thread.workspace` 的绝对路径分组，和线程页读同一份日志（`readBoard` 内部就是 `readOverview` + 按路径分桶），所以两个页面不会互相矛盾。
+- 分组上的仓库名与分支是**现读**的：`git -C <ws> rev-parse --abbrev-ref HEAD` 和 `--show-toplevel` 的 basename。日志里没有存分支，编一个出来就是撒谎；不是 git 仓库（或 git 不可用、超时 5s）时直接省略分支，仓库名退化成目录名。
+- 每组聚合成本、活跃数、待决 ask 数、最近活动时间；页脚给门禁记录与自动化下次触发。
+- 看板自身**没有任何写入口**（没有 composer、没有 cancel 按钮）：写操作只在单线程页 `/t/<id>`，一眼能看出「看板炸不出事件」。`/api/board` 也从不回传 `writable`，令牌同样不进 HTML/JSON。
+- 客户端 3 秒轮询 `/api/board`，用 DOM API 重建分组；失败时只把右上角状态徽标改成 `refresh failed: <msg>`，页面不清空（服务重启的空窗期仍能看到上一次的快照）。
 
 ## 2. 写接口与三件套鉴权
 
@@ -121,7 +131,7 @@ stop         Ctrl+C
 
 ## 6. 测试
 
-`tests/web.test.ts`（6 条，只读契约）+ `tests/web-write.test.ts`（7 条，写控制台，全部离线、端口 0）：
+`tests/web.test.ts`（6 条，只读契约）+ `tests/web-write.test.ts`（7 条，写控制台）+ `tests/web-board.test.ts`（4 条，看板），全部离线、端口 0：
 
 1. 默认只读：`POST .../cancel` → 403、错误文案含 `--allow-write`，且线程日志里没有 `thread_cancelled`、审计文件为空；
 2. 令牌缺失 / 错误 → 403 且不写事件；正确令牌 → 200，`thread_cancelled` 落盘、状态变 `failed`；
@@ -131,9 +141,16 @@ stop         Ctrl+C
 6. `/`、`/t/<id>`、`/api/threads/<id>` 的 HTML/JSON 里都不出现令牌；页面有 `data-writable="true"` 与 cancel 按钮；
 7. 审计：三次尝试（成功 message、空 text 失败、cancel 成功）各写一行，含 `at` / `ip` / `ok`。
 
+看板 4 条（`tests/web-board.test.ts`）：
+
+1. `/board` 200，HTML 里有分组容器（`#board-rows` / `.ws`）、导航高亮 `/board`，且没有 composer / cancel 这类写入口；
+2. 两个工作区各一条线程 → `/api/board` 返回 2 组、`totals.threads = 2`，各组的 `threadIds` 只含自己的线程，非 git 目录不编造 `branch`，页面上两条线程都能点到；
+3. 没有线程的工作区 → `groups: []`、`totals` 全 0，页面渲染 `#board-empty` 空状态文案；
+4. 写模式下 `/board` 的 HTML 与 `/api/board` 的 JSON 都不含令牌，`/api/board` 的字段集合固定（没有 `writable`）。
+
 ## 7. 未做
 
 - 不做跨进程取消：`thread_cancelled` 是意图记录，不会中断另一个进程里的 turn（见 §3）。
-- 不做跨工作区聚合，一次只看 `--cwd` 那一个 `.harness/`。
+- 不做跨工作区聚合：看板分组的是**同一个** `.harness/` 里记录的线程工作区（worktree / 子目录），不是去扫别的仓库；一次仍只看 `--cwd` 那一个日志根。
 - 不做 `memory forget` / `automation pause` 之类的写操作（同一套鉴权可以复用，但没有需求）。
 - 不渲染会话里完整的 assistant 文本与工具输出（只给一行摘要），完整内容仍看 JSONL。
