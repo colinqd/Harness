@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  CHILD_SYSTEM_PROMPT,
   ThreadRuntime,
   formatCost,
   isScratchPath,
@@ -9,16 +8,19 @@ import {
   matchesAllowedPath,
   surprisingFiles,
   costOf,
+  SessionStore,
   renderTask,
   sumCosts,
   type HarnessConfig,
   type Provider,
   type TaskInput,
+  type Task as TaskType,
+  type Thread,
   type ThreadEvent,
   type ThreadRunner,
 } from "@harness/core";
 import { writeJsonLine, type ExitCode } from "./exit.js";
-import { setupProvider } from "./runtime.js";
+import { createAgent, setupProvider } from "./runtime.js";
 import { loadConfig } from "@harness/core";
 import { toRow } from "./web/board.js";
 
@@ -134,7 +136,7 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
         task,
         model: setup.model,
         ...(flags.workspace ? { workspace: flags.workspace } : {}),
-        runner: providerRunner(setup.provider, setup.config),
+        runner: conversationRunner(setup.provider, setup.config),
       });
       const fallback = runtime.getThread(thread.id).events.find((event) => event.type === "workspace_fallback");
       if (fallback) {
@@ -187,7 +189,7 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
       try {
         // run() is the honest gate: it knows whether this runtime already has the
         // thread in flight, which the log alone cannot say.
-        runtime.run(id, providerRunner(setup.provider, setup.config));
+        runtime.run(id, conversationRunner(setup.provider, setup.config));
       } catch (error) {
         if (error instanceof Error && /already running/.test(error.message)) {
           process.stdout.write(`thread ${id} (still running; the message is queued)\n`);
@@ -321,31 +323,66 @@ function parseThreadFlags(argv: string[]): ThreadFlags {
   return flags;
 }
 
-function providerRunner(provider: Provider, config: HarnessConfig): ThreadRunner {
+/**
+ * What this turn should answer: the newest message a person (or parent) sent, and
+ * the Task only when nobody has said anything yet.
+ *
+ * `thread send` used to re-run the original task, so a follow-up question produced
+ * the same answer again - the new message was only appended to the log.
+ */
+export function turnPrompt(thread: Thread, task: TaskInput | undefined): string {
+  const messages = thread.events.filter(
+    (event): event is Extract<ThreadEvent, { type: "message" }> =>
+      event.type === "message" && (event.from === "user" || event.from === "parent"),
+  );
+  const last = messages.at(-1);
+  if (last) return last.text;
+  if (task) return renderTask(task as never);
+  return "(no task and no message)";
+}
+
+/**
+ * A thread runner that holds a conversation: one session per thread, so the second
+ * turn sees the first one's exchange, tools included.
+ */
+export function conversationRunner(provider: Provider, config: HarnessConfig): ThreadRunner {
   return async (thread, task, signal) => {
-    if (!task) {
-      return { conclusion: "(child received no Task)", artifacts: [], asks: [], notes: [] };
+    const sessions = new SessionStore(config.sessionDir);
+    const sessionId = `sess-${thread.id}`;
+    let session;
+    try {
+      session = sessions.resume(sessionId);
+    } catch {
+      session = sessions.create({
+        id: sessionId,
+        workspace: thread.workspace,
+        provider: provider.id,
+        model: provider.model,
+        safetyMode: config.safety.mode,
+        safetySource: config.safety.source,
+      });
     }
-    const completion = await provider.complete({
-      system: CHILD_SYSTEM_PROMPT,
-      messages: [{ role: "user", content: renderTask(task) }],
-      tools: [],
-      ...(signal ? { signal } : {}),
+    const before = session.usage();
+    const agent = createAgent({
+      config: { ...config, workspace: thread.workspace },
+      provider,
+      session,
     });
-    const text = completion.message.content
-      .filter((block) => block.type === "text")
-      .map((block) => (block.type === "text" ? block.text : ""))
-      .join("\n")
-      .trim();
+    const result = await agent.runTurn(turnPrompt(thread, task), { ...(signal ? { signal } : {}) });
+    const after = session.usage();
+    const usage = {
+      inputTokens: Math.max(0, after.inputTokens - before.inputTokens),
+      outputTokens: Math.max(0, after.outputTokens - before.outputTokens),
+      cacheReadTokens: Math.max(0, (after.cacheReadTokens ?? 0) - (before.cacheReadTokens ?? 0)),
+    };
     const pricing = loadPricing(config.workspace);
-    const cost = costOf(completion.usage, provider.model, pricing);
-    thread.append({ type: "provider_usage", usage: completion.usage ?? { inputTokens: 0, outputTokens: 0 }, model: provider.model, cost });
+    const cost = costOf(usage, provider.model, pricing);
+    // One provider_usage per turn: the thread's cost is the sum of its turns.
+    thread.append({ type: "provider_usage", usage, model: provider.model, cost });
+    const conclusion = result.text.trim();
     return {
-      conclusion: text.length > 0 ? text : "(child produced no text)",
-      artifacts: [thread.workspace],
-      asks: [],
+      conclusion: conclusion.length > 0 ? conclusion : `(the turn ended without a reply: ${result.reason})`,
       cost,
-      notes: [],
     };
   };
 }

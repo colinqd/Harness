@@ -230,6 +230,42 @@ try {
     say(`cost: no price for ${provider.model}; add it to .harness/pricing.json to see dollars`);
   }
 
+  // Multi-turn: a follow-up must reach the model as this turn's question, end with
+  // its own report, and leave the thread idle. This is the shape that broke:
+  // `thread send` re-ran the original task and left the thread stuck in working.
+  const cli = join(repoRoot, "packages", "cli", "dist", "index.js");
+  if (!existsSync(cli)) fail(`cli bundle missing: ${cli} (run pnpm build)`);
+  const cliEnv = { ...process.env, ...(real ? {} : { HARNESS_FORCE_MOCK: "1" }) };
+  const runCli = (args) => {
+    const result = spawnSync(process.execPath, [cli, ...args], { cwd: dir, env: cliEnv, encoding: "utf8" });
+    const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+    if (result.status !== 0) fail(`harness ${args[0]} ${args[1] ?? ""} exited ${result.status}:\n${tail(output)}`);
+    return output;
+  };
+  const first = runCli(["thread", "new", "Reply with exactly: ALPHA", "--cwd", dir]);
+  const multiId = /thread\s+(th-\S+)/.exec(first)?.[1];
+  if (!multiId) fail(`thread new printed no thread id:\n${tail(first)}`);
+  const followUp = real ? "In one line: what does README.md say?" : "read README.md";
+  runCli(["thread", "send", multiId, followUp, "--cwd", dir]);
+
+  const multiThread = runtime.getThread(multiId);
+  const reports = multiThread.events.filter((event) => event.type === "report");
+  if (reports.length !== 2) fail(`the follow-up did not produce its own report (reports: ${reports.length})`);
+  if (runtime.getStatus(multiId).status !== "idle") {
+    fail(`the thread did not come to rest after the follow-up: ${runtime.getStatus(multiId).status}`);
+  }
+  const usages = multiThread.events.filter((event) => event.type === "provider_usage");
+  if (usages.length !== 2) fail(`expected one provider_usage per turn, saw ${usages.length}`);
+  const second = reports[1];
+  if (second?.type !== "report") fail("second report missing");
+  if (!real && !second.report.conclusion.toLowerCase().includes("readme")) {
+    fail(`the follow-up was not answered (mock should have read the file): ${second.report.conclusion}`);
+  }
+  say(
+    `[multi-turn] ${multiId}: 2 reports, status idle, second turn ${usages[1].usage.inputTokens} in vs ${usages[0].usage.inputTokens} in — ` +
+      `"${second.report.conclusion.split("\n")[0].slice(0, 80)}"`,
+  );
+
   say("e2e task ok");
   process.exitCode = 0;
 } catch (error) {

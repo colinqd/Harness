@@ -391,17 +391,21 @@ export class ThreadRuntime {
 
   complete(threadId: string, input: ReportInput | string): ThreadStatusView {
     const thread = this.store.open(threadId);
-    if (thread.status === "archived" || thread.report()) return this.getStatus(threadId);
+    if (thread.status === "archived") return this.getStatus(threadId);
     const header = thread.startEvent()!;
     const report = withWorkspaceNote(header.workspaceKind, header.workspace, parseReport(input));
+    // Every turn ends with a report: a thread that already answered once still has
+    // to answer the follow-up, and only the first answer is news to a parent.
+    const first = thread.report() === undefined;
     thread.append({ type: "report", report });
-    this.notifyParent(thread, { ok: true, report });
+    if (first) this.notifyParent(thread, { ok: true, report });
     return this.getStatus(threadId);
   }
 
   fail(threadId: string, error: string): ThreadStatusView {
     const thread = this.store.open(threadId);
-    if (thread.status === "archived" || thread.report()) return this.getStatus(threadId);
+    if (thread.status === "archived") return this.getStatus(threadId);
+    const first = thread.report() === undefined;
     const message = error.trim() === "" ? "unknown error" : error;
     thread.append({ type: "failure", error: message });
     const report: Report = {
@@ -411,7 +415,7 @@ export class ThreadRuntime {
       cost: this.store.info(thread).cost,
       notes: [message],
     };
-    this.notifyParent(thread, { ok: false, error: message, report });
+    if (first) this.notifyParent(thread, { ok: false, error: message, report });
     return this.getStatus(threadId);
   }
 
