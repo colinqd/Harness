@@ -5,7 +5,7 @@
 本地优先的终端编码代理骨架：**一次请求 → 模型 → 工具 → 权限 → 可恢复的事件日志**。M0/M0.5 用 TypeScript + Node 24 + pnpm workspace 实现，目标是先把“可信的一轮”和“可控的执行后端”跑通，再逐步加流式、硬隔离、扩展与编排。
 
 - 当前状态：**M0 / M0.5 已落地；M2 OS 沙箱执行后端已实现**（Linux bwrap namespace；Windows Job Object 进程/资源隔离为 partial），并补齐 L2 子代理、L3 队长/船员、L5 指令分层、L4 变更门禁、L6 自动化
-- 测试：335 个离线测试（1 条按平台跳过），不需要网络或 API key（demo 默认 mock）；Node 22/24 CI，Windows Node 24 另跑沙箱/工具集成测试
+- 测试：344 个离线测试（1 条按平台跳过），不需要网络或 API key（demo 默认 mock）；Node 22/24 CI，Windows Node 24 另跑沙箱/工具集成测试
 - 运行时依赖：仅 `zod`
 - 文档：[docs/README.md](docs/README.md)
 

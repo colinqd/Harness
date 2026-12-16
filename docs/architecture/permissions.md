@@ -182,6 +182,24 @@ headless、线程、crew、自动化都没有「终端前的人」，所以 ask 
 - **错误文案**：`interactive` 下没人可问时，reason 是 `approval required but no approver is available — no approver is available in this run; use --approval auto-read to approve read-only tools, --approval auto to approve every tool, or --yes`，直接给出可执行的下一步。
 - `--safety <mode>` 仍决定「什么会被问」；`approvalPolicy` 只决定「谁来答」。非交互使用 `off` 必须加 `--yes-off`。规则文件与更细的命令前缀记忆在 M1。
 
+#### `auto-read` 下的 `bash`：命令三分类
+
+`auto-read` 不能只看工具名——`bash` 既可以是 `ls` 也可以是 `rm -rf`。`classifyBashCommand`（`tools/bash-classify.ts`）把命令分成三类，只有 `read-only` 会被自动批准：
+
+| 类别 | 例子 | `auto-read` |
+| --- | --- | --- |
+| `read-only` | `ls -la`、`cat a`、`head/tail/wc`、`grep`/`rg`、`find`、`pwd`、`echo`、`git status`/`log`/`diff`/`show`、`node --version`、`npm ls` | 批准 |
+| `mutating` | `>`/`>>` 重定向、`tee`、`rm`/`mv`/`cp`/`touch`/`mkdir`、`sed`、`git commit`/`push`/`checkout`/`reset` 等、`npm i`/`npm test`（跑脚本）、`node script.js`、`curl`/`wget` | 拒绝 |
+| `unknown` | `./script.sh`、`sudo ls`、命令替换 `$(...)` 与反引号、绝对路径/`~`/`..`、`find -delete`/`-exec`、其它不在白名单里的程序 | 拒绝 |
+
+规则细节：
+
+- 按 `|`、`||`、`&&`、`;`、换行切段（引号内的不算分隔符），**每一段**都必须 `read-only` 才算只读——`cat a | grep b` 可以，`cat a | tee b` 不行。
+- 出现任一 `mutating` 段即 `mutating`，否则出现任一 `unknown` 段即 `unknown`；两者都不自动批准。
+- 白名单程序上出现 `-delete`/`-exec` 这类会写或执行任意命令的参数，直接降级成 `mutating`。
+- **不确定即拒绝**：漏判的代价是模型多问一次，误判的代价是无人值守时悄悄写了文件。所以分类器只用「明确安全」的白名单，没见过的程序一律 `unknown`。
+- 分类器与 `inspectBashCommand` 是两层：后者是 deny 规则（凭证路径、越界、危险命令），前者只回答「能不能在无人值守时自动批准」。分类失败**不会**降级成批准。
+
 ### 程序化
 
 `PermissionEngine` 接受任意 `ApprovalHandler`；测试里用 `async () => false` 验证拒绝路径，不需要 mock readline。

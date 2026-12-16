@@ -1,3 +1,4 @@
+import { classifyBashCommand } from "../tools/bash-classify.js";
 import type { ApprovalHandler } from "./engine.js";
 import type { SafetyMode } from "./safety.js";
 
@@ -45,7 +46,15 @@ export function autoApprover(policy: ApprovalPolicy, safetyMode: SafetyMode): Ap
   return (request, verdict) => {
     if (verdict.decision !== "ask") return false;
     if (isReadOnlyTool(request.tool)) return true;
-    if (policy === "auto-read") return false;
+    if (policy === "auto-read") {
+      // A shell command is only auto-approved when every segment is on the
+      // read-only list;  stays a refusal, never a default yes.
+      if (request.tool.name === "bash") {
+        const command = (request.input as { command?: unknown }).command;
+        return typeof command === "string" && classifyBashCommand(command).kind === "read-only";
+      }
+      return false;
+    }
     if (request.tool.risk === "high" && safetyMode !== "permissive" && safetyMode !== "off") return false;
     return true;
   };

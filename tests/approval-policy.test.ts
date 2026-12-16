@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -83,8 +83,13 @@ describe("approval policy", () => {
     const write = await engine.authorize(request(writeTool as never, { path: "a.txt", content: "x" }, workspace.dir));
     expect(write.allowed).toBe(false);
 
-    const bash = await engine.authorize(request(bashTool as never, { command: "echo hi" }, workspace.dir));
-    expect(bash.allowed).toBe(false);
+    // A read-only shell command is part of the read-only contract now; a mutating
+    // one stays refused, which is what separates auto-read from auto.
+    const listing = await engine.authorize(request(bashTool as never, { command: "ls -la" }, workspace.dir));
+    expect(listing.allowed).toBe(true);
+
+    const mutating = await engine.authorize(request(bashTool as never, { command: "echo hi > f" }, workspace.dir));
+    expect(mutating.allowed).toBe(false);
   });
 
   it("auto approves writes but cannot unlock a deny rule", async () => {
@@ -158,6 +163,33 @@ describe("approval policy", () => {
       task: { goal: "read one file", done_criteria: ["`README.md` 内容包含 crew-read-ok"] },
     });
     expect(readRun.failed).toBe(false);
+  });
+
+  it("runs a read-only shell command in a crew under standard + auto-read", async () => {
+    const workspace = makeWorkspace();
+    writeFileSync(join(workspace.dir, "README.md"), "crew-readme\n");
+    const provider = new MockProvider({
+      turns: [
+        { message: { role: "assistant", content: [{ type: "tool_call", id: "c1", name: "bash", input: { command: "ls", timeout_ms: 10_000 } }] } },
+        { message: { role: "assistant", content: [{ type: "text", text: "listed the workspace" }] } },
+      ] as never,
+    });
+    const config = loadConfig({ workspace: workspace.dir, provider: "mock", approvalPolicy: "auto-read" }, {});
+    const runtime = new ThreadRuntime({ workspaceRoot: workspace.dir, approvalPolicy: "auto-read" });
+    const crew = new CrewRuntime({ runtime, config, provider });
+    const run = await crew.spawn({
+      task: { goal: "list the workspace", done_criteria: ["`ls` 输出包含 README.md"] },
+    });
+    expect(run.failed).toBe(false);
+    expect(run.report.conclusion).toContain("listed the workspace");
+
+    // `ls` went through: the audit shows an allowed bash call, so the classifier
+    // really approved it rather than the tool never being called.
+    const audit = readFileSync(join(workspace.dir, ".harness", "audit", "permissions.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { tool: string; allowed: boolean });
+    expect(audit.some((record) => record.tool === "bash" && record.allowed)).toBe(true);
   });
 
   it("keeps high-risk tools behind the safety mode even under auto", async () => {

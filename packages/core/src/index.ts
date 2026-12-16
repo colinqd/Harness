@@ -26,6 +26,7 @@ export { ToolRegistry, type ToolRegistryOptions } from "./tools/registry.js";
 export {
   bashDescription,
   bashTool,
+  classifyBashCommand,
   createDefaultRegistry,
   editTool,
   globTool,

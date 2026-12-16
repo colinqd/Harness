@@ -15,6 +15,12 @@ export { writeTool } from "./builtin/write.js";
 export { ToolRegistry } from "./registry.js";
 export { inspectBashCommand, touchesProtectedSafetyPath } from "./bash-guard.js";
 export {
+  classifyBashCommand,
+  splitCommandSegments,
+  type CommandClass,
+  type CommandClassification,
+} from "./bash-classify.js";
+export {
   bashDescription,
   findPosixShell,
   platformShell,
