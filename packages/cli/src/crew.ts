@@ -1,4 +1,4 @@
-import { CrewRuntime, ThreadRuntime, formatCost, type CrewTaskInput } from "@harness/core";
+import { CrewRuntime, ThreadRuntime, describeUntracked, formatCost, type CrewTaskInput } from "@harness/core";
 import { EXIT, writeJsonLine } from "./exit.js";
 import { setupProvider } from "./runtime.js";
 
@@ -103,6 +103,7 @@ export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {})
     });
     return result.failed ? EXIT.task : EXIT.ok;
   }
+  const dirty = spawned.events.filter((event) => event.type === "workspace_dirty");
   process.stdout.write(
     [
       `thread      ${result.threadId}`,

@@ -1,6 +1,7 @@
 import type { ApprovalPolicy } from "../permissions/approval.js";
 import type { Usage } from "../types.js";
 import type { Ask, Report, Task, ThreadCost } from "./types.js";
+import type { UntrackedFile } from "./dirty.js";
 
 export const THREAD_FORMAT_VERSION = 1 as const;
 
@@ -57,6 +58,15 @@ export interface WorkspaceConfigEvent extends ThreadEventBase {
   settings: Record<string, string>;
   ok: boolean;
   error?: string;
+}
+
+/**
+ * Untracked files that appeared while this run was executing. Reported, never
+ * deleted: a person reading "done" should know the workspace gained files.
+ */
+export interface WorkspaceDirtyEvent extends ThreadEventBase {
+  type: "workspace_dirty";
+  files: UntrackedFile[];
 }
 
 export interface WaitingEvent extends ThreadEventBase {
@@ -173,6 +183,7 @@ export type ThreadEvent =
   | WorkspaceFallbackEvent
   | WorkspaceSnapshotEvent
   | WorkspaceConfigEvent
+  | WorkspaceDirtyEvent
   | WaitingEvent
   | RunStartedEvent
   | WakeEvent
@@ -205,6 +216,7 @@ const EVENT_TYPES = new Set<string>([
   "workspace_fallback",
   "workspace_snapshot",
   "workspace_config",
+  "workspace_dirty",
   "waiting",
   "run_started",
   "wake",

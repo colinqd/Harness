@@ -7,7 +7,14 @@ export {
   type ThreadEventInput,
   type ThreadStartEvent,
   type ThreadWorkspaceKind,
+  type WorkspaceDirtyEvent,
 } from "./events.js";
+export {
+  describeUntracked,
+  listUntrackedFiles,
+  newUntrackedFiles,
+  type UntrackedFile,
+} from "./dirty.js";
 export {
   Thread,
   ThreadStore,

@@ -7,6 +7,7 @@ import { HarnessError } from "../errors.js";
 import type { ApprovalPolicy } from "../permissions/approval.js";
 import type { ThreadWorkspaceKind } from "./events.js";
 import { captureWorkspaceSnapshot, type WorkspaceSnapshotInfo } from "./snapshot.js";
+import { listUntrackedFiles, newUntrackedFiles, type UntrackedFile } from "./dirty.js";
 import { loadPricing } from "../pricing.js";
 import { Thread, ThreadStore, newThreadId, type ThreadInfo, type ThreadMessage } from "./store.js";
 import {
@@ -484,18 +485,33 @@ export class ThreadRuntime {
 
   private async execute(job: ThreadJob, controller: AbortController): Promise<void> {
     const thread = this.store.open(job.threadId);
+    // Taken before the run so a file the agent wrote can be told apart from a file
+    // that was already there; undefined means "not a git work tree, nothing to say".
+    const before = listUntrackedFiles(thread.workspace);
     try {
       const result = await job.runner(thread, thread.task(), controller.signal);
       if (controller.signal.aborted) return;
+      this.noteNewUntrackedFiles(thread, before);
       this.recordCompletion(thread.id, () => this.complete(thread.id, result));
     } catch (error) {
       if (controller.signal.aborted) return;
       const message = error instanceof Error ? error.message : String(error);
+      this.noteNewUntrackedFiles(thread, before);
       this.recordCompletion(thread.id, () => this.fail(thread.id, message));
     } finally {
       this.active.delete(thread.id);
       this.pump();
     }
+  }
+
+  /**
+   * Record the files this run left behind. Never deleted: the report is for the
+   * person reading "done", and removing an agent's output is a destructive act.
+   */
+  private noteNewUntrackedFiles(thread: Thread, before: readonly UntrackedFile[] | undefined): void {
+    const added = newUntrackedFiles(before, listUntrackedFiles(thread.workspace));
+    if (added.length === 0) return;
+    thread.append({ type: "workspace_dirty", files: added });
   }
 
   /** A thread deleted while its run was in flight must not crash the job. */

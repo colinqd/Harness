@@ -6,6 +6,7 @@ import {
   MemoryStore,
   SessionStore,
   ThreadStore,
+  describeUntracked,
   formatCost,
   parseSessionFile,
   parseThreadLine,
@@ -52,7 +53,7 @@ export interface TimelineEntry {
   detail?: string;
 }
 
-export type EventGroup = "user" | "assistant" | "tool" | "permission" | "hook" | "error" | "gate" | "automation" | "meta";
+export type EventGroup = "user" | "assistant" | "tool" | "permission" | "hook" | "error" | "warn" | "gate" | "automation" | "meta";
 
 export interface ActivityEntry {
   at: string;
@@ -437,6 +438,9 @@ function threadSummary(event: ThreadEvent): string {
       return `fell back to a directory: ${event.reason}`;
     case "workspace_snapshot":
       return `snapshot ${event.changedFiles} tracked / ${event.untrackedFiles} untracked (${event.snapshotHash.slice(0, 12)})`;
+    case "workspace_dirty":
+      // Files the run left behind: reported, never assumed harmless.
+      return `left behind ${describeUntracked(event.files)}`;
     case "workspace_config": {
       const settings = Object.entries(event.settings)
         .map(([key, value]) => `${key}=${value}`)
@@ -558,5 +562,7 @@ function groupOfThread(event: ThreadEvent): EventGroup {
   if (event.type === "failure") return "error";
   if (event.type === "message") return event.from === "user" ? "user" : "assistant";
   if (event.type === "workspace_fallback") return "error";
+  // Not an error - the run succeeded - but not noise either.
+  if (event.type === "workspace_dirty") return "warn";
   return "meta";
 }

@@ -11,12 +11,24 @@ import {
   type HarnessConfig,
   type Provider,
   type TaskInput,
+  type ThreadEvent,
   type ThreadRunner,
 } from "@harness/core";
 import { writeJsonLine, type ExitCode } from "./exit.js";
 import { setupProvider } from "./runtime.js";
 import { loadConfig } from "@harness/core";
 import { toRow } from "./web/board.js";
+
+/**
+ * "本次留下 N 个未跟踪文件" for a finished run: printed, never acted on. Deleting
+ * what an agent wrote is a destructive act nobody asked for, so the closing
+ * output reports it and stops there.
+ */
+export function workspaceDirtyLine(events: readonly ThreadEvent[]): string | undefined {
+  const files = events.filter((event) => event.type === "workspace_dirty").flatMap((event) => event.files);
+  if (files.length === 0) return undefined;
+  return `dirty    本次留下 ${files.length} 个未跟踪文件：${files.map((file) => `${file.path} (${file.sizeBytes} B)`).join("、")}`;
+}
 
 export const THREAD_USAGE = [
   "thread commands:",

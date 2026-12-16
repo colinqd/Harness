@@ -1,5 +1,6 @@
 import { classifyBashCommand } from "../tools/bash-classify.js";
-import { matchAllowedCommand, suggestCommandPrefix } from "./allowed-commands.js";
+import { matchAllowedCommand } from "./allowed-commands.js";
+import { suggestCommandAdvice } from "./refusal-advice.js";
 import { checkAllowedTools, matchAllowedTool } from "./allowed-tools.js";
 import type { ApprovalHandler } from "./engine.js";
 import type { SafetyMode } from "./safety.js";
@@ -75,15 +76,16 @@ export function autoApprover(
         // read-only list; an unknown segment stays a refusal, never a default yes.
         const command = (request.input as { command?: unknown }).command;
         if (typeof command === "string" && classifyBashCommand(command).kind === "read-only") return true;
-        // Name the exact entry: "add the command prefix" made the reader guess, and
-        // a refusal nobody can act on is the same as no reason at all.
-        const prefix = typeof command === "string" ? suggestCommandPrefix(command) : undefined;
+        // Name the exact entry - and never invite a person to allowlist deleting a
+        // file or running inline code, which is what a model's exploration commands
+        // look like. See refusal-advice.ts for the four tiers.
+        const advice = typeof command === "string" ? suggestCommandAdvice(command) : undefined;
         return {
           approved: false,
           reason:
-            prefix === undefined
-              ? `${verdict.reason}; auto-read does not run commands that compose shell syntax — split it into separate calls, or add an exact command prefix to allowedCommands`
-              : `${verdict.reason}; not allowlisted — add "${prefix}" to allowedCommands to run it unattended`,
+            advice === undefined
+              ? `${verdict.reason}; auto-read does not run this command without an approval`
+              : `${verdict.reason}; ${advice.hint}`,
         };
       }
       return { approved: false, reason: `${verdict.reason}; auto-read only approves read-only tools — add "${toolName}" to allowedTools` };
@@ -94,13 +96,13 @@ export function autoApprover(
       // name: pointing a shell refusal at allowedTools sends the reader to the wrong
       // file, where nothing they write can work.
       const command = (request.input as { command?: unknown }).command;
-      const prefix = toolName === "bash" && typeof command === "string" ? suggestCommandPrefix(command) : undefined;
+      const advice = toolName === "bash" && typeof command === "string" ? suggestCommandAdvice(command) : undefined;
       return {
         approved: false,
         reason:
-          prefix === undefined
+          advice === undefined
             ? `${verdict.reason}; add "${toolName}" to allowedTools (or run --safety permissive) to allow it unattended`
-            : `${verdict.reason}; add "${prefix}" to allowedCommands (or run --safety permissive) to run it unattended`,
+            : `${verdict.reason}; ${advice.hint} (or run --safety permissive)`,
       };
     }
     return true;

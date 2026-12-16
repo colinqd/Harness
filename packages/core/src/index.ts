@@ -140,6 +140,7 @@ export {
   suggestCommandPrefix,
   type AllowedCommandMatch,
 } from "./permissions/allowed-commands.js";
+export { suggestCommandAdvice, type CommandAdvice } from "./permissions/refusal-advice.js";
 export {
   checkAllowedTools,
   isExternalToolName,

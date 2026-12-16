@@ -216,7 +216,18 @@ headless、线程、crew、自动化都没有「终端前的人」，所以 ask 
 - 命中后在**除 `interactive` 之外**的所有策略下自动批准（人在场就让人决定），并在审计里记 `allowedBy: allowedCommands[n]`。
 - **deny 规则优先**：approver 只在 `ask` verdict 上被调用，凭证路径、越界、bash guard、`off` 档保留的四条脊柱根本不会走到这里；被 deny 的命令即使前缀命中也不会批。
 - 一条命令被拒时，审计记录里 `allowed: false` + `reason`，`harness web` 的时间线与 `scripts/e2e-hard.mjs` 的 `[approvals]` 阶段都会把它打出来，而不是含糊失败。
-- **拒绝文案要给出能直接抄的那一条**：原本只写「add the command prefix to allowedCommands」，读的人还得自己猜前缀是什么。现在按同一条只读规则推算最紧的前缀并写进原因，例如 `rejected: command execution requires approval under standard; not allowlisted — add "node --test" to allowedCommands to run it unattended`。推前缀时**不会把唯一参数一起删掉**：`node --test tests/` 建议的是 `node --test`，不是裸 `node`（裸 `node` 等于放行仓库里任何脚本）。命令本身拼了 `; | && $( )` 时不给前缀建议——那种条目匹配器会直接忽略，指路指到死胡同比不指更糟。
+- **拒绝文案要给出能直接抄的那一条**：原本只写「add the command prefix to allowedCommands」，读的人还得自己猜前缀是什么。现在按同一条只读规则推算最紧的前缀并写进原因，例如 `rejected: command execution requires approval under standard; not allowlisted — add "node --test" to allowedCommands to run it unattended`。推前缀时**不会把唯一参数一起删掉**：`node --test tests/` 建议的是 `node --test`，不是裸 `node`（裸 `node` 等于放行仓库里任何脚本）。
+
+  建议分四档，因为「照抄建议」本身有风险——模型探索时的命令里有两类，写进白名单等于开了大洞：
+
+  | 档 | 例子 | 建议 |
+  | --- | --- | --- |
+  | 普通项目命令 | `npm test`、`npm run build`、`node --test`、`node scripts/migrate.mjs` | 照旧给精确前缀：`add "npm run build" to allowedCommands` |
+  | 破坏性命令 | `del`/`rm`/`rmdir`/`rd`/`mv`/`format`、`>` 重定向、`git reset`/`clean`/`restore`（`git checkout -- <path>`） | **不建议加白名单**：文件操作请用 `write`/`edit` 工具，或把这两个工具写进 `allowedTools` |
+  | 任意代码执行 | `node -e`、`python -c`、`powershell -Command`、`bash -c` | 说明「这条等于放行任意代码」，要就**改成脚本文件**再 `add "node <path>" to allowedCommands` |
+  | 组合命令 | `npm test | tee out.log` | 提示「白名单条目不能含 `; | & > $( )`，拆成多次调用」 |
+
+  为什么破坏性命令不给白名单建议：`del tests_parent_verify.test.js` 这种一次性清理命令一旦进了 `allowedCommands`，就等于允许无人值守时删任何同名文件；真模型正是会为了收拾自己的垃圾这么干。代码执行同理：`add "node -e" to allowedCommands` 等于放行任何脚本。**建议的可用性不如建议的安全性重要**。
 
 为什么不用 pattern：`.harness` 里的策略要能被人一眼读出「这台机器允许跑什么」。`npm *` 这样的写法在 `npm publish` 面前和有求必应的 `auto` 没有区别。
 

@@ -114,7 +114,8 @@ describe("allowedCommands", () => {
     // at an entry that the matcher would reject.
     const composed = await runCommand("npm test | tee out.log", { allowed: ["npm test"] });
     expect(composed.audit?.reason).not.toContain('add "npm test" to allowedCommands');
-    expect(composed.audit?.reason).toContain("compose shell syntax");
+    expect(composed.audit?.reason).toContain("shell composition");
+    expect(composed.audit?.reason).toContain("split it into separate calls");
   });
 
   it("suggests a prefix that is the tightest one worth writing down", () => {

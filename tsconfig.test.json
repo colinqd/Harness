@@ -25,6 +25,7 @@
       "@harness/cli/init": ["./packages/cli/src/init.ts"],
       "@harness/cli/web/server": ["./packages/cli/src/web/server.ts"],
       "@harness/cli/web/actions": ["./packages/cli/src/web/actions.ts"],
+      "@harness/cli/web/board": ["./packages/cli/src/web/board.ts"],
       "@harness/cli/desktop": ["./packages/cli/src/desktop.ts"]
     }
   },

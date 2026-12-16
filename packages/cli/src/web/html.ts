@@ -106,6 +106,7 @@ a:hover { text-decoration: underline; }
 .grp-tool { border-left-color: var(--hook); } .grp-permission { border-left-color: var(--warn); }
 .grp-hook { border-left-color: var(--hook); } .grp-error { border-left-color: var(--err); }
 .grp-gate { border-left-color: var(--accent); } .grp-automation { border-left-color: var(--warn); }
+.grp-warn { border-left-color: var(--warn); }
 
 .asks { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
 .ask { border: 1px solid var(--border); border-left: 4px solid var(--info); border-radius: var(--radius); padding: 12px; background: var(--surface); }

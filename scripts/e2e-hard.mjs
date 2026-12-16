@@ -126,6 +126,7 @@ try {
     costOf,
     createDefaultRegistry,
     createSafetyPolicy,
+    describeUntracked,
     formatCost,
     loadPricing,
     suggestCommandPrefix,
@@ -334,6 +335,12 @@ try {
   if (missing.length > 0) {
     fail(`required files did not change: [${missing.join(", ")}] (changed: [${changed.join(", ") || "nothing"}])`);
   }
+  // The runtime's own record of files the run left behind, printed so a --real run
+  // shows it in the output a person reads (the assertion below is the second check).
+  const leftBehind = thread.events
+    .filter((event) => event.type === "workspace_dirty")
+    .flatMap((event) => event.files);
+  if (leftBehind.length > 0) say(`      workspace_dirty: ${describeUntracked(leftBehind)} (left behind by this run)`);
   const extra = changed.filter((path) => !expected.includes(path));
   const extraSource = extra.filter((path) => path.startsWith("src/"));
   if (extraSource.length > 0) {
