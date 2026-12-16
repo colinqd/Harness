@@ -13,13 +13,21 @@ export interface AuthorizeResult {
   ruleId?: string;
   approver?: "policy" | "user" | "none";
   approved?: boolean;
+  /** Set when an explicit grant (allowedCommands[n]) answered the ask. */
+  allowedBy?: string;
   approvalTimedOut?: boolean;
+}
+
+/** An approver may say why: the audit record keeps the grant that allowed it. */
+export interface ApprovalOutcome {
+  approved: boolean;
+  allowedBy?: string;
 }
 
 export type ApprovalHandler = (
   request: AuthorizeRequest,
   verdict: PolicyVerdict,
-) => Promise<boolean> | boolean;
+) => Promise<boolean | ApprovalOutcome> | boolean | ApprovalOutcome;
 
 export interface AuditRecord extends AuthorizeResult {
   at: string;
@@ -73,9 +81,9 @@ export class PermissionEngine {
       }
       let timer: ReturnType<typeof setTimeout> | undefined;
       const outcome = await Promise.race([
-        Promise.resolve().then(() => this.options.approval!(request, verdict)).then((approved) => ({
+        Promise.resolve().then(() => this.options.approval!(request, verdict)).then((outcome) => ({
           kind: "resolved" as const,
-          approved,
+          ...(typeof outcome === "boolean" ? { approved: outcome } : outcome),
         })),
         new Promise<{ kind: "timeout" }>((resolve) => {
           timer = setTimeout(() => resolve({ kind: "timeout" }), timeoutMs);
@@ -101,6 +109,7 @@ export class PermissionEngine {
           ...(verdict.ruleId ? { ruleId: verdict.ruleId } : {}),
           approver: "user",
           approved: outcome.approved,
+          ...(outcome.allowedBy ? { allowedBy: outcome.allowedBy } : {}),
         };
       }
     } else {

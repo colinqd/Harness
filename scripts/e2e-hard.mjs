@@ -167,7 +167,18 @@ try {
   // The mock run keeps a small budget on purpose: it is the only way CI can
   // exercise real compaction without a 64k-token conversation.
   const tokenBudget = real ? setup.config.tokenBudget : 1_000;
-  const config = { ...setup.config, tokenBudget, safety: { mode: "permissive", source: "cli" } };
+  // The cross-file flow runs under permissive safety: spawning a subagent is a
+  // high-risk tool, and no approval policy claims high risk outside permissive/off,
+  // so a standard-mode crew could not delegate at all. The approval path itself is
+  // exercised in its own stage, with its own crew.
+  const allowedCommands = ["npm test"];
+  const config = {
+    ...setup.config,
+    tokenBudget,
+    safety: { mode: "permissive", source: "cli" },
+    approvalPolicy: "auto",
+    allowedCommands,
+  };
   const provider = real ? setup.provider : new MockProvider({ turns: scriptedPlan(scenario) });
   say(providerLine(setup, real));
   say(`workspace: ${dir}${real ? "" : ` · tokenBudget ${tokenBudget} (mock only, to exercise compaction)`}`);
@@ -226,9 +237,22 @@ try {
       `no successful file change in the run log (write ×${writes}, edit ×${edits}); tool calls were [${toolNames.join(", ")}]`,
     );
   }
+  const auditPath = join(dir, ".harness", "audit", "permissions.jsonl");
+  const approvals = existsSync(auditPath)
+    ? readFileSync(auditPath, "utf8")
+        .trim()
+        .split(/\r?\n/)
+        .filter((line) => line.trim() !== "")
+        .map((line) => JSON.parse(line))
+        .filter((record) => record.allowed || record.reason.includes("approval"))
+    : [];
+  const granted = approvals.filter((record) => record.allowedBy);
+  const refused = approvals.filter((record) => !record.allowed);
   say(
     `[3/9] run log: ${toolNames.join(" → ")}${spawns > 0 ? ` · ${spawns} subagent event(s)` : ""}\n` +
-      `      file changes: write ×${writes} · edit ×${edits}${edits === 0 ? " (created files with write, not edit)" : ""} · inspection: read ×${count("read")} · bash ×${count("bash")}`,
+      `      file changes: write ×${writes} · edit ×${edits}${edits === 0 ? " (created files with write, not edit)" : ""} · inspection: read ×${count("read")} · bash ×${count("bash")}\n` +
+      `      approvals: whitelist grants ${granted.length} (${granted.map((record) => `${record.tool} by ${record.allowedBy}`).join(", ") || "none"}) · refused ${refused.length}` +
+      (refused.length > 0 ? ` → ${refused.map((record) => record.reason).join("; ")}` : ""),
   );
   if (real && spawns === 0) {
     say("      --real: the crew did the edits itself (no subagent this run); the file and test assertions below still apply");
@@ -336,6 +360,58 @@ try {
   say(`[9/9] cost: crew report ${crewRun.report.cost.tokens} tok · sessions ${breakdown} · total ${formatCost(total)}`);
   if (real && total.dollars === undefined) {
     say(`      no price for ${provider.model}; add it to .harness/pricing.json to see dollars`);
+  }
+
+  // Explicit approvals: a standard-safety crew whose shell call is approved only by
+  // the configured command prefix (and whose writes are approved by the policy).
+  // The provider is scripted even in --real: this stage is about the permission
+  // layer, not about what a model chooses to run.
+  const approvalDir = mkdtempSync(join(tmpdir(), "harness-e2e-approval-"));
+  try {
+    // A real package.json, so the granted command also exits 0 and the stage line
+    // does not quietly mix "approved" with "failed for another reason".
+    writeFileSync(
+      join(approvalDir, "package.json"),
+      `${JSON.stringify({ name: "approval-stage", private: true, scripts: { test: "node -e \"process.exit(0)\"" } }, null, 2)}\n`,
+    );
+    const approvalConfig = {
+      ...config,
+      workspace: approvalDir,
+      safety: { mode: "standard", source: "cli" },
+      allowedCommands: ["npm test"],
+    };
+    const approvalRuntime = new ThreadRuntime({ workspaceRoot: approvalDir, approvalPolicy: "auto" });
+    const approvalCrew = new CrewRuntime({
+      runtime: approvalRuntime,
+      config: approvalConfig,
+      provider: new MockProvider({
+        turns: [
+          { message: { role: "assistant", content: [{ type: "tool_call", id: "a1", name: "bash", input: { command: "npm test", timeout_ms: 120_000 } }] } },
+          { message: { role: "assistant", content: [{ type: "tool_call", id: "a2", name: "bash", input: { command: "npm run build", timeout_ms: 120_000 } }] } },
+          { message: { role: "assistant", content: [{ type: "text", text: "one command was granted, one was refused" }] } },
+        ],
+      }),
+    });
+    await approvalCrew.spawn({
+      task: { goal: "run the configured command", done_criteria: ["npm test 退出码 0，且 npm run build 被拒绝"] },
+    });
+    const records = readFileSync(join(approvalDir, ".harness", "audit", "permissions.jsonl"), "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line));
+    const granted = records.find((record) => record.tool === "bash" && record.allowedBy === "allowedCommands[0]");
+    const refusedRecord = records.find((record) => record.tool === "bash" && !record.allowed);
+    if (!granted) fail("allowedCommands did not grant npm test in the approval stage");
+    if (!refusedRecord) fail("npm run build was expected to be refused in the approval stage");
+    say(
+      "[approvals] standard + auto + allowedCommands: npm test → " +
+        granted.allowedBy +
+        "; npm run build → refused (" +
+        refusedRecord.reason +
+        ")",
+    );
+  } finally {
+    rmSync(approvalDir, { recursive: true, force: true });
   }
 
   say("e2e hard ok");
@@ -448,7 +524,7 @@ function scriptedRefactor() {
       ].join("\n"),
     }),
     call("e2e-hard-write-test", "write", { path: "tests/format.test.js", content: formatTest }),
-    call("e2e-hard-bash", "bash", { command: "npm test 2>&1 | tail -20", timeout_ms: 120_000 }),
+    call("e2e-hard-bash", "bash", { command: "npm test", timeout_ms: 120_000 }),
     text("src/format.js now owns formatName, greet() uses it, and tests/format.test.js covers both; npm test is green."),
     conclusionText(),
   ];

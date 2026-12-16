@@ -1,4 +1,5 @@
 import { classifyBashCommand } from "../tools/bash-classify.js";
+import { matchAllowedCommand } from "./allowed-commands.js";
 import type { ApprovalHandler } from "./engine.js";
 import type { SafetyMode } from "./safety.js";
 
@@ -41,14 +42,27 @@ export function isReadOnlyTool(tool: { risk: string; capabilities?: readonly str
  * workspace. What it can still refuse is a high-risk tool in a mode that has not
  * claimed the risk away.
  */
-export function autoApprover(policy: ApprovalPolicy, safetyMode: SafetyMode): ApprovalHandler | undefined {
+export function autoApprover(
+  policy: ApprovalPolicy,
+  safetyMode: SafetyMode,
+  allowedCommands: readonly string[] = [],
+): ApprovalHandler | undefined {
+  // interactive means a person is there: an explicit grant must not take the
+  // decision away from them.
   if (policy === "interactive") return undefined;
   return (request, verdict) => {
     if (verdict.decision !== "ask") return false;
     if (isReadOnlyTool(request.tool)) return true;
+    if (request.tool.name === "bash") {
+      // A person wrote this exact command down; that beats the classifier for the
+      // same reason `npm test` cannot be classified as read-only on its own.
+      const granted = (request.input as { command?: unknown }).command;
+      const match = typeof granted === "string" ? matchAllowedCommand(granted, allowedCommands) : undefined;
+      if (match) return { approved: true, allowedBy: `allowedCommands[${match.index}]` };
+    }
     if (policy === "auto-read") {
       // A shell command is only auto-approved when every segment is on the
-      // read-only list;  stays a refusal, never a default yes.
+      // read-only list; an unknown segment stays a refusal, never a default yes.
       if (request.tool.name === "bash") {
         const command = (request.input as { command?: unknown }).command;
         return typeof command === "string" && classifyBashCommand(command).kind === "read-only";

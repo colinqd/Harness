@@ -33,6 +33,7 @@
 | CLI 契约 | `tests/cli-json-exit.test.ts` | 五类 `--json` 字段、0/1/2/3 退出码、无 stack、环境错误提示 |
 | 桌面外壳 | `tests/desktop.test.ts` | `--no-open` 只起服务、开窗命令与窗口尺寸、找不到浏览器回落默认、shortcut 默认只打印、`--yes` 写 .cmd + 调 PowerShell 建 .lnk、不覆盖 |
 | Web 控制台（写） | `tests/web-write.test.ts` | 默认只读 403 不写事件、令牌缺失/错误 403、cancel/message/decision 落现有事件并唤醒、外来 Origin 拒绝、令牌不进 HTML、`web-actions.jsonl` 审计 |
+| 命令白名单 | `tests/allowed-commands.test.ts` | `npm test` 命中并被批（审计记 `allowedBy`）、`npm test -- --watch` 前缀命中、`npm test; rm -rf x` / `npm test \| tee out` / `$(...)` / 重定向都不批、deny 规则优先、interactive 下不批、从 `.harness/config.json` 读出并生效 |
 | 命令三分类 | `tests/bash-classify.test.ts` | `ls`/`git status`/`cat a \| grep b` 被判只读并批准、`echo hi > f`、`rm -rf x`、`cat a \| tee b`、`git commit`、`$(whoami)`、`./script.sh` 全部不批、`sudo`/绝对路径/`find -delete`/`npm test` 不判只读、`auto` 只在 `permissive` 下放行 high-risk bash |
 | 审批策略 | `tests/approval-policy.test.ts` | interactive 下 ask 失败且文案带 `--approval auto-read` / `--yes`、四层优先级、auto-read 只放行只读、auto 放行写但仍拒绝 deny 规则、线程事件记录策略且子线程继承、离线 crew 在 auto 下能跑 bash、high-risk 在 standard 下即使 auto 也不批 |
 | 换行 | `tests/eol.test.ts` | CRLF 文件用 LF 的 old_string 能命中并回写 CRLF、LF 保持 LF、孤立 `\r` 不被当换行、read 的 `originalEol` 元数据、worktree 写出 `core.autocrlf=false` / `core.eol=lf`、`workspace_config` 事件 |

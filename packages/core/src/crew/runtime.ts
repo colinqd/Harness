@@ -425,7 +425,7 @@ export class CrewRuntime {
     tools.register(createSpawnCrewThreadTool({ crew: this, parentSession: session, crewDepth: 1 }));
     tools.register(createReportArtifactTool((artifact) => record.artifacts.push(artifact)));
     tools.register(createRaiseAskTool((ask) => record.asks.push(this.withExpiry(ask))));
-    const approver = autoApprover(this.config.approvalPolicy, config.safety.mode);
+    const approver = autoApprover(this.config.approvalPolicy, config.safety.mode, this.config.allowedCommands);
     const permissions = new PermissionEngine({
       policy: createSafetyPolicy({ mode: config.safety.mode, rules: loadToolRules(config.workspace) }),
       ...(approver ? { approval: approver } : {}),

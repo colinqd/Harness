@@ -200,6 +200,27 @@ headless、线程、crew、自动化都没有「终端前的人」，所以 ask 
 - **不确定即拒绝**：漏判的代价是模型多问一次，误判的代价是无人值守时悄悄写了文件。所以分类器只用「明确安全」的白名单，没见过的程序一律 `unknown`。
 - 分类器与 `inspectBashCommand` 是两层：后者是 deny 规则（凭证路径、越界、危险命令），前者只回答「能不能在无人值守时自动批准」。分类失败**不会**降级成批准。
 
+#### `allowedCommands`：把项目自己的命令显式授权
+
+分类器再保守也判不出「这个仓库的 `npm test` 意味着跑测试」——`npm` 跑脚本可以是任何事。所以 `.harness/config.json` 允许**人**写下一份命令前缀清单：
+
+```json
+{ "approvalPolicy": "auto-read", "allowedCommands": ["npm test", "npm run build", "node --test"] }
+```
+
+匹配规则是**逐词前缀全等**，不是 pattern：
+
+- 按空白分词、引号感知；条目里的每个词必须与命令对应位置的词**完全相等**，且是前缀。`npm test` 命中 `npm test` 与 `npm test -- --watch`，不命中 `npm testx`、`npm run test`。
+- 不支持通配、正则、子命令推断：想让 `npm run build` 可跑就写它，不要写 `npm *`。理由与 deny 规则同源——一条能被模式绕过的授权等于没有授权。
+- 命令里出现 `;`、`|`、`&`、`>`、`<`、`$()`、反引号（引号外）时**一律不算命中**，因为那已经不是清单里写的那条命令；条目自身写了这些字符也会被忽略。
+- 命中后在**除 `interactive` 之外**的所有策略下自动批准（人在场就让人决定），并在审计里记 `allowedBy: allowedCommands[n]`。
+- **deny 规则优先**：approver 只在 `ask` verdict 上被调用，凭证路径、越界、bash guard、`off` 档保留的四条脊柱根本不会走到这里；被 deny 的命令即使前缀命中也不会批。
+- 一条命令被拒时，审计记录里 `allowed: false` + `reason`（例如 `rejected: command execution requires approval under standard`），`harness web` 的时间线与 `scripts/e2e-hard.mjs` 的 `[approvals]` 阶段都会把它打出来，而不是含糊失败。
+
+为什么不用 pattern：`.harness` 里的策略要能被人一眼读出「这台机器允许跑什么」。`npm *` 这样的写法在 `npm publish` 面前和有求必应的 `auto` 没有区别。
+
+`scripts/e2e-hard.mjs` 有一个专门的 `[approvals]` 阶段跑这条路径：`standard` 安全档 + `auto` 策略 + `allowedCommands: ["npm test"]`，断言 `npm test` 的审计记录带 `allowedBy: allowedCommands[0]`、而 `npm run build` 被拒并带原因。跨文件主流程本身仍跑在 `permissive`，因为 `spawn_subagent` 是 high risk，`auto` 在 `standard` 下按设计不批它——要无人值守地派子代理，只能用 `permissive`/`off`，或给工具也做一份显式清单（暂未做）。
+
 ### 程序化
 
 `PermissionEngine` 接受任意 `ApprovalHandler`；测试里用 `async () => false` 验证拒绝路径，不需要 mock readline。

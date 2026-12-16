@@ -135,6 +135,11 @@ export {
 } from "./permissions/safety.js";
 export { JsonlAuditSink } from "./permissions/audit.js";
 export {
+  matchAllowedCommand,
+  splitCommandWords,
+  type AllowedCommandMatch,
+} from "./permissions/allowed-commands.js";
+export {
   APPROVAL_POLICIES,
   NO_APPROVER_HINT,
   autoApprover,

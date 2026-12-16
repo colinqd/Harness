@@ -28,6 +28,8 @@ export interface HarnessConfig {
   approvalMode: ApprovalMode;
   /** Who answers ask-level verdicts: a person (interactive) or the run itself. */
   approvalPolicy: ApprovalPolicy;
+  /** Command prefixes a person wrote down as runnable unattended (see allowed-commands). */
+  allowedCommands: string[];
   approvalPolicySource: ApprovalPolicySource;
   safety: {
     mode: SafetyMode;
@@ -77,6 +79,7 @@ const workspaceConfigSchema = z
       })
       .optional(),
     approvalPolicy: z.enum(["interactive", "auto-read", "auto"]).optional(),
+    allowedCommands: z.array(z.string().trim().min(1)).optional(),
   })
   .passthrough();
 
@@ -130,6 +133,7 @@ export function loadConfig(
   const envPolicyRaw = env.HARNESS_APPROVAL?.trim();
   const envPolicy = envPolicyRaw && isApprovalPolicy(envPolicyRaw.toLowerCase()) ? parseApprovalPolicy(envPolicyRaw) : undefined;
   const filePolicy = readWorkspaceApprovalPolicy(workspace);
+  const allowedCommands = readWorkspaceAllowedCommands(workspace);
   const approvalPolicy: ApprovalPolicy = overrides.approvalPolicy ?? envPolicy ?? filePolicy ?? "interactive";
   const approvalPolicySource: ApprovalPolicySource =
     overrides.approvalPolicy !== undefined
@@ -149,6 +153,7 @@ export function loadConfig(
     approvalMode: overrides.approvalMode ?? parseApproval(env.HARNESS_APPROVAL),
     approvalPolicy,
     approvalPolicySource,
+    allowedCommands,
     safety: {
       mode: safetyMode,
       source: safetySource,
@@ -206,6 +211,19 @@ function readWorkspaceApprovalPolicy(workspace: string): ApprovalPolicy | undefi
   }
 }
 
+function readWorkspaceAllowedCommands(workspace: string): string[] {
+  const preferred = join(workspace, ...CONFIG_PATH);
+  const legacy = join(workspace, CONFIG_FILENAME);
+  const file = existsSync(preferred) ? preferred : existsSync(legacy) ? legacy : undefined;
+  if (file === undefined) return [];
+  try {
+    const parsed = workspaceConfigSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    return parsed.success ? (parsed.data.allowedCommands ?? []) : [];
+  } catch {
+    return [];
+  }
+}
+
 function approvalToSafety(mode: ApprovalMode): SafetyMode {
   if (mode === "allow") return "permissive";
   if (mode === "deny") return "strict";
@@ -221,6 +239,7 @@ const configSchema = z.object({
   approvalMode: z.enum(["ask", "allow", "deny"]),
   approvalPolicy: z.enum(["interactive", "auto-read", "auto"]),
   approvalPolicySource: z.enum(["cli", "env", "config", "default"]),
+  allowedCommands: z.array(z.string().min(1)),
   safety: z.object({
     mode: safetyModeSchema,
     source: z.enum(["cli", "env", "config", "resume", "interactive", "default"]),
