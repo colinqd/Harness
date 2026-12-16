@@ -64,6 +64,13 @@ jobs:
         env:
           CI: "true"
 
+      # Cross-file acceptance: a crew thread + cold-context subagent add a helper,
+      # wire it in and cover it, with done_criteria per file.
+      - name: E2E hard (mock provider)
+        run: node scripts/e2e-hard.mjs
+        env:
+          CI: "true"
+
   windows-test:
     name: Windows compatibility (Node 24)
     runs-on: windows-latest

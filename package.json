@@ -22,7 +22,9 @@
     "e2e": "node scripts/e2e-task.mjs",
     "e2e:real": "node scripts/e2e-task.mjs --real",
     "e2e:parallel": "node scripts/e2e-parallel.mjs",
-    "e2e:parallel:real": "node scripts/e2e-parallel.mjs --real"
+    "e2e:parallel:real": "node scripts/e2e-parallel.mjs --real",
+    "e2e:hard": "node scripts/e2e-hard.mjs",
+    "e2e:hard:real": "node scripts/e2e-hard.mjs --real"
   },
   "devDependencies": {
     "@harness/cli": "workspace:*",

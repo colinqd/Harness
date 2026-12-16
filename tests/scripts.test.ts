@@ -67,3 +67,16 @@ describe("e2e scripts share one provider factory", () => {
     expect(modelFromArgv(["node", "x.mjs", "--real"])).toBeUndefined();
   });
 });
+
+describe("every e2e script is wired where it runs", () => {
+  it("is listed in package.json and run by CI with the mock provider", () => {
+    const pkg = readFileSync(join(process.cwd(), "package.json"), "utf8");
+    const ci = readFileSync(join(process.cwd(), ".github", "workflows", "ci.yml"), "utf8");
+    const scripts = readdirSync(SCRIPTS).filter((name) => /^e2e-.+\.mjs$/.test(name));
+    expect(scripts.length).toBeGreaterThanOrEqual(3);
+    for (const name of scripts) {
+      expect(pkg).toContain(`scripts/${name}`);
+      expect(ci).toContain(`scripts/${name}`);
+    }
+  });
+});

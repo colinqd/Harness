@@ -23,6 +23,7 @@
 | CLI 模型解析 | `tests/cli-model-paths.test.ts` | thread/crew 走同一工厂、检测模型写进事件、403 → failed |
 | 自动化服务定义 | `tests/service.test.ts` | systemd/launchd/schtasks 关键字段、非支持平台报错、`--write` 不覆盖 |
 | 并行 e2e | `scripts/e2e-parallel.mjs` | 3 线程并行各自 worktree、逐个门禁合并、同文件第二次合并必须被拒 |
+| 硬任务 e2e | `scripts/e2e-hard.mjs` | crew 线程 + 冷上下文子代理跨文件改动（done_criteria 按文件）、恰好三个文件变化、read/write/edit/bash 全落日志、compaction 如实报告、门禁 ff 合并后仍绿 |
 | MCP | `tests/mcp.test.ts` + `tests/fixtures/fake-mcp-server.mjs` | stdio 全链路、默认 ask 与前缀规则、崩溃隔离、超时、http SSE、Agent 调用 |
 | Hooks | `tests/hooks.test.ts` | preToolUse 改写/拒绝、postToolUse 改写、userPrompt 上下文、抛异常与超时的 fail-closed、failOpen 放行 |
 | 技能 | `tests/skills.test.ts` + `tests/instructions.test.ts` | 三层优先级与来源、frontmatter 缺失报错、只注入索引、`when` 相关标注、`show` 正文、坏文件不牵连 |
@@ -155,4 +156,5 @@ pnpm cli --headless "say hi"
 
 - Node 24 与 Windows/Linux 双矩阵；macOS 可后置。
 - `pnpm test` 禁止真实网络；如果未来加入评测，单独 job、单独预算、默认不跑。
+- `pnpm test` 之后跑三个 mock e2e：`scripts/e2e-task.mjs`（修红测试）、`e2e-parallel.mjs`（三线程并行 + 冲突合并被拒）、`e2e-hard.mjs`（crew + 冷上下文子代理跨文件改动）。三个脚本各自建临时仓库、写一份隔离的 git config 并通过 `GIT_CONFIG_GLOBAL` 让线程运行时也用它（`core.autocrlf=false`；否则 Windows 的 checkout 会把 fixture 换成 CRLF，`edit` 的 old_string 就匹配不上——这一条是 `e2e-hard` 第一次跑时踩到的），不读真实 `~/.harness`。`--real` 版本只在有 key 的机器上手动跑。
 - 失败时上传 `.harness/sessions` 与临时工作区（注意脱敏）。
