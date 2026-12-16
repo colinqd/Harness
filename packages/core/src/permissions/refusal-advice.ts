@@ -38,6 +38,8 @@ const CODE_HINT =
   "this runs arbitrary code, so allowlisting it would allow anything; if it really must run unattended, put the code in a script file and allowlist \"node <path>\" for that file";
 const COMPOSED_HINT =
   "an allowlist entry cannot contain shell composition (; | & > $( ) ) — split it into separate calls";
+/** Pipes and chaining: more than one command, so no single entry can cover it. */
+const CHAINED = /[;|&]|\$\(/;
 
 export function suggestCommandAdvice(command: string): CommandAdvice {
   const text = command.trim();
@@ -45,15 +47,19 @@ export function suggestCommandAdvice(command: string): CommandAdvice {
   const program = (words[0] ?? "").toLowerCase();
   const unquoted = stripQuoted(text);
 
-  if (INTERPRETERS.has(program) && words.slice(1).some((word) => INLINE_CODE.test(word))) {
-    return { kind: "code", hint: CODE_HINT };
+  const inlineCode = INTERPRETERS.has(program) && words.slice(1).some((word) => INLINE_CODE.test(word));
+  // A redirect is a file operation, not a chain: `echo x > f` has one command in it.
+  const destructive = /[<>]/.test(unquoted) || DESTRUCTIVE.has(program) || (program === "git" && isDestructiveGit(words));
+
+  // Chaining comes first, because splitting is the fix regardless of what the
+  // pieces are - and when a piece is dangerous, say that too instead of dropping it.
+  if (CHAINED.test(unquoted)) {
+    const extra = inlineCode ? CODE_HINT : destructive ? DESTRUCTIVE_HINT : undefined;
+    return { kind: "composed", hint: extra === undefined ? COMPOSED_HINT : `${COMPOSED_HINT}; also, ${extra}` };
   }
-  if (/[<>]/.test(unquoted)) {
-    return { kind: "destructive", hint: DESTRUCTIVE_HINT };
-  }
-  if (DESTRUCTIVE.has(program) || (program === "git" && isDestructiveGit(words))) {
-    return { kind: "destructive", hint: DESTRUCTIVE_HINT };
-  }
+  if (inlineCode) return { kind: "code", hint: CODE_HINT };
+  if (destructive) return { kind: "destructive", hint: DESTRUCTIVE_HINT };
+
   const prefix = suggestCommandPrefix(text);
   if (prefix === undefined) return { kind: "composed", hint: COMPOSED_HINT };
   return { kind: "prefix", prefix, hint: `not allowlisted — add "${prefix}" to allowedCommands to run it unattended` };

@@ -72,6 +72,7 @@ export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {})
   const runtime = new ThreadRuntime({
     workspaceRoot: config.workspace,
     approvalPolicy: config.approvalPolicy,
+    sessionDir: config.sessionDir,
   });
   const crew = new CrewRuntime({ runtime, config, provider });
   const task: CrewTaskInput = {

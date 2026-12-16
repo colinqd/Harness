@@ -216,7 +216,7 @@ try {
   if (!real && scenario !== "scripted") say(`scenario: ${scenario} (mock only; regression shape of a --real run)`);
 
   // 3. a crew thread owns the job; its done_criteria name one file each ------
-  const runtime = new ThreadRuntime({ workspaceRoot: dir });
+  const runtime = new ThreadRuntime({ workspaceRoot: dir, sessionDir: config.sessionDir });
   const crew = new CrewRuntime({ runtime, config, provider });
   let spawns = 0;
   const crewRun = await crew.spawn({ task: TASK }).catch((error) => {
@@ -340,7 +340,13 @@ try {
   const leftBehind = thread.events
     .filter((event) => event.type === "workspace_dirty")
     .flatMap((event) => event.files);
-  if (leftBehind.length > 0) say(`      workspace_dirty: ${describeUntracked(leftBehind)} (left behind by this run)`);
+  if (leftBehind.length > 0) {
+    say(`      workspace_dirty: ${describeUntracked(leftBehind)}`);
+    const unexpected = leftBehind.filter((file) => file.origin === "shell" || file.origin === "unknown");
+    if (unexpected.length > 0) {
+      say(`      unexpected: ${unexpected.map((file) => `${file.path} (${file.origin})`).join(", ")}`);
+    }
+  }
   const extra = changed.filter((path) => !expected.includes(path));
   const extraSource = extra.filter((path) => path.startsWith("src/"));
   if (extraSource.length > 0) {

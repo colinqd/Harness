@@ -5,15 +5,26 @@
  * failure, but it is not nothing either: the person who reads "done" deserves to
  * know the workspace gained files. This module only reports - nothing is deleted,
  * because deleting what an agent wrote is a destructive act nobody asked for.
+ *
+ * Each file carries where it came from. `write`/`edit` output is the run doing its
+ * job (the task's own files are unsaved, not dirty); a file that appeared while
+ * only the shell ran is the shape worth looking at twice.
  */
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-export interface UntrackedFile {
+export type UntrackedOrigin = "write" | "edit" | "shell" | "unknown";
+
+/** A path git reported as untracked, with the size on disk right now. */
+export interface UntrackedPath {
   /** Path relative to the workspace, as git printed it. */
   path: string;
-  sizeBytes: number;
+  bytes: number;
+}
+
+export interface UntrackedFile extends UntrackedPath {
+  origin: UntrackedOrigin;
 }
 
 function gitStatus(workspace: string): string | undefined {
@@ -36,31 +47,48 @@ function unquote(raw: string): string {
 }
 
 /** `undefined` when the workspace is not a git work tree: there is nothing to compare. */
-export function listUntrackedFiles(workspace: string): UntrackedFile[] | undefined {
+export function listUntrackedFiles(workspace: string): UntrackedPath[] | undefined {
   const output = gitStatus(workspace);
   if (output === undefined) return undefined;
-  const files: UntrackedFile[] = [];
+  const files: UntrackedPath[] = [];
   for (const line of output.split(/\r?\n/)) {
     if (!line.startsWith("?? ")) continue;
     const path = unquote(line.slice(3).trim());
     const stat = statSync(join(workspace, path), { throwIfNoEntry: false });
-    files.push({ path, sizeBytes: stat?.isFile() ? stat.size : 0 });
+    files.push({ path, bytes: stat?.isFile() ? stat.size : 0 });
   }
   return files;
 }
 
 /** Files present after the run that were not there before it started. */
 export function newUntrackedFiles(
-  before: readonly UntrackedFile[] | undefined,
-  after: readonly UntrackedFile[] | undefined,
-): UntrackedFile[] {
+  before: readonly UntrackedPath[] | undefined,
+  after: readonly UntrackedPath[] | undefined,
+): UntrackedPath[] {
   if (before === undefined || after === undefined) return [];
   const known = new Set(before.map((file) => file.path));
   return after.filter((file) => !known.has(file.path));
 }
 
-/** One line for a person: `1 untracked file: tests/x.test.js (24 B)`. */
+/** Files a person should look at, i.e. the ones no file tool admits to writing. */
+export function surprisingFiles(files: readonly UntrackedFile[]): UntrackedFile[] {
+  return files.filter((file) => file.origin === "shell" || file.origin === "unknown");
+}
+
+/**
+ * One line for a person, split by origin so the task's own files are not libel:
+ * `2 written by tools (a, b) · 0 left by shell`.
+ */
 export function describeUntracked(files: readonly UntrackedFile[]): string {
-  const noun = files.length === 1 ? "untracked file" : "untracked files";
-  return `${files.length} ${noun}: ${files.map((file) => `${file.path} (${file.sizeBytes} B)`).join(", ")}`;
+  const written = files.filter((file) => file.origin === "write" || file.origin === "edit");
+  const shell = files.filter((file) => file.origin === "shell");
+  const unknown = files.filter((file) => file.origin === "unknown");
+  const parts = [
+    `${written.length} written by tools (${written.length === 0 ? "none" : written.map((file) => file.path).join(", ")})`,
+    `${shell.length} left by shell${shell.length === 0 ? "" : ` (${shell.map((file) => `${file.path} (${file.bytes} B)`).join(", ")})`}`,
+  ];
+  if (unknown.length > 0) {
+    parts.push(`${unknown.length} of unknown origin (${unknown.map((file) => file.path).join(", ")})`);
+  }
+  return parts.join(" · ");
 }

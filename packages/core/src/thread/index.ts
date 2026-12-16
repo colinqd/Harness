@@ -13,7 +13,10 @@ export {
   describeUntracked,
   listUntrackedFiles,
   newUntrackedFiles,
+  surprisingFiles,
   type UntrackedFile,
+  type UntrackedOrigin,
+  type UntrackedPath,
 } from "./dirty.js";
 export {
   Thread,

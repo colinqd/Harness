@@ -7,7 +7,8 @@ import { HarnessError } from "../errors.js";
 import type { ApprovalPolicy } from "../permissions/approval.js";
 import type { ThreadWorkspaceKind } from "./events.js";
 import { captureWorkspaceSnapshot, type WorkspaceSnapshotInfo } from "./snapshot.js";
-import { listUntrackedFiles, newUntrackedFiles, type UntrackedFile } from "./dirty.js";
+import { listUntrackedFiles, newUntrackedFiles, type UntrackedOrigin, type UntrackedPath } from "./dirty.js";
+import { SessionStore } from "../session/store.js";
 import { loadPricing } from "../pricing.js";
 import { Thread, ThreadStore, newThreadId, type ThreadInfo, type ThreadMessage } from "./store.js";
 import {
@@ -56,6 +57,12 @@ export interface ThreadStatusView extends ThreadInfo {
 
 export interface ThreadRuntimeOptions {
   workspaceRoot: string;
+  /**
+   * Where session logs live, used to tell a file the agent wrote with a file tool
+   * from one that appeared while only the shell ran. Defaults to the config
+   * default (`<workspace>/.harness/sessions`).
+   */
+  sessionDir?: string;
   /** Who answers ask-level tool calls; children inherit it and the thread log records it. */
   approvalPolicy?: ApprovalPolicy;
   threadRoot?: string;
@@ -122,6 +129,7 @@ export class ThreadRuntime {
   private readonly now: () => Date;
   private readonly repoRoot?: string;
   private readonly approvalPolicy: ApprovalPolicy;
+  private readonly sessionDir: string;
   private maxConcurrent: number;
   private readonly queue: ThreadJob[] = [];
   private readonly active = new Map<string, ActiveRun>();
@@ -129,6 +137,7 @@ export class ThreadRuntime {
   constructor(options: ThreadRuntimeOptions) {
     this.workspaceRoot = resolve(options.workspaceRoot);
     this.threadRoot = resolve(options.threadRoot ?? join(this.workspaceRoot, ".harness", "threads"));
+    this.sessionDir = resolve(options.sessionDir ?? join(this.workspaceRoot, ".harness", "sessions"));
     this.store = new ThreadStore(this.threadRoot, { pricing: loadPricing(this.workspaceRoot) });
     this.maxConcurrent = normalizeConcurrency(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT);
     this.approvalPolicy = options.approvalPolicy ?? "interactive";
@@ -505,13 +514,51 @@ export class ThreadRuntime {
   }
 
   /**
-   * Record the files this run left behind. Never deleted: the report is for the
-   * person reading "done", and removing an agent's output is a destructive act.
+   * Record the files this run left behind, each with where it came from. Never
+   * deleted: the report is for the person reading "done", and removing an agent's
+   * output is a destructive act.
    */
-  private noteNewUntrackedFiles(thread: Thread, before: readonly UntrackedFile[] | undefined): void {
+  private noteNewUntrackedFiles(thread: Thread, before: readonly UntrackedPath[] | undefined): void {
     const added = newUntrackedFiles(before, listUntrackedFiles(thread.workspace));
     if (added.length === 0) return;
-    thread.append({ type: "workspace_dirty", files: added });
+    const { written, usedShell } = this.toolsThatRanIn(thread.workspace);
+    const files = added.map((file) => ({
+      ...file,
+      origin: written.get(resolve(thread.workspace, file.path)) ?? (usedShell ? ("shell" as const) : ("unknown" as const)),
+    }));
+    thread.append({ type: "workspace_dirty", files });
+  }
+
+  /**
+   * Which files the run's write/edit calls actually touched, read back from the
+   * session logs of every session that ran in this workspace.
+   */
+  private toolsThatRanIn(workspace: string): { written: Map<string, UntrackedOrigin>; usedShell: boolean } {
+    const written = new Map<string, UntrackedOrigin>();
+    let usedShell = false;
+    const sessions = new SessionStore(this.sessionDir);
+    const target = resolve(workspace);
+    for (const info of sessions.list()) {
+      if (info.workspace === undefined || resolve(info.workspace) !== target) continue;
+      const events = sessions.resume(info.id).events;
+      const succeeded = new Set<string>();
+      for (const event of events) {
+        if (event.type === "tool_result" && event.ok) succeeded.add(event.callId);
+      }
+      for (const event of events) {
+        if (event.type !== "assistant_message") continue;
+        for (const block of event.blocks) {
+          if (block.type !== "tool_call" || !succeeded.has(block.id)) continue;
+          const input = block.input as { path?: unknown } | null;
+          const path = input && typeof input.path === "string" ? input.path : undefined;
+          if ((block.name === "write" || block.name === "edit") && path !== undefined) {
+            written.set(resolve(target, path), block.name);
+          }
+          if (block.name === "bash") usedShell = true;
+        }
+      }
+    }
+    return { written, usedShell };
   }
 
   /** A thread deleted while its run was in flight must not crash the job. */

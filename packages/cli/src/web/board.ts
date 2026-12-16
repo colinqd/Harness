@@ -7,6 +7,7 @@ import {
   SessionStore,
   ThreadStore,
   describeUntracked,
+  surprisingFiles,
   formatCost,
   parseSessionFile,
   parseThreadLine,
@@ -439,7 +440,8 @@ function threadSummary(event: ThreadEvent): string {
     case "workspace_snapshot":
       return `snapshot ${event.changedFiles} tracked / ${event.untrackedFiles} untracked (${event.snapshotHash.slice(0, 12)})`;
     case "workspace_dirty":
-      // Files the run left behind: reported, never assumed harmless.
+      // Files the run left behind, split by who wrote them: the task's own files
+      // are unsaved work, while a file only the shell could have produced is not.
       return `left behind ${describeUntracked(event.files)}`;
     case "workspace_config": {
       const settings = Object.entries(event.settings)
@@ -562,7 +564,8 @@ function groupOfThread(event: ThreadEvent): EventGroup {
   if (event.type === "failure") return "error";
   if (event.type === "message") return event.from === "user" ? "user" : "assistant";
   if (event.type === "workspace_fallback") return "error";
-  // Not an error - the run succeeded - but not noise either.
-  if (event.type === "workspace_dirty") return "warn";
+  // Yellow only for the files no file tool admits to writing; the task's own
+  // output is news, not a warning.
+  if (event.type === "workspace_dirty") return surprisingFiles(event.files).length > 0 ? "warn" : "meta";
   return "meta";
 }

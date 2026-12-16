@@ -5,6 +5,7 @@ import {
   ThreadRuntime,
   formatCost,
   loadPricing,
+  surprisingFiles,
   costOf,
   renderTask,
   sumCosts,
@@ -27,7 +28,17 @@ import { toRow } from "./web/board.js";
 export function workspaceDirtyLine(events: readonly ThreadEvent[]): string | undefined {
   const files = events.filter((event) => event.type === "workspace_dirty").flatMap((event) => event.files);
   if (files.length === 0) return undefined;
-  return `dirty    本次留下 ${files.length} 个未跟踪文件：${files.map((file) => `${file.path} (${file.sizeBytes} B)`).join("、")}`;
+  const written = files.filter((file) => file.origin === "write" || file.origin === "edit");
+  const surprising = surprisingFiles(files);
+  const list = (items: typeof files) => items.map((file) => `${file.path} (${file.bytes} B)`).join("、");
+  const parts: string[] = [];
+  if (written.length > 0) parts.push(`${written.length} 个由 write/edit 工具创建，未提交：${list(written)}`);
+  if (surprising.length > 0) {
+    const text = `${surprising.length} 个不是文件工具写的（shell 或其他）：${list(surprising)}`;
+    // Yellow, because these are the ones worth looking at; plain when piped.
+    parts.push(process.stdout.isTTY ? `\u001b[33m${text}\u001b[39m` : text);
+  }
+  return `dirty    本次留下 ${files.length} 个未跟踪文件：${parts.join("；")}`;
 }
 
 export const THREAD_USAGE = [
@@ -73,6 +84,7 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
     workspaceRoot: resolve(flags.cwd ?? process.cwd()),
     maxConcurrent: concurrencyFromEnv(),
     approvalPolicy: runtimeConfig.approvalPolicy,
+    sessionDir: runtimeConfig.sessionDir,
   });
 
   switch (action) {

@@ -56,4 +56,21 @@ describe("refusal advice", () => {
     expect(advice.kind).toBe("composed");
     expect(advice.hint).toContain("split it into separate calls");
   });
+
+  it("puts the split advice first when a chain also runs inline code", () => {
+    // The command that provoked this: the split hint went missing because the
+    // classifier answered first and "just add a prefix" was never the whole story.
+    const advice = suggestCommandAdvice('node -e "console.log(1)" && node -e "console.log(2)"');
+    expect(advice.kind).toBe("composed");
+    expect(advice.hint).toContain("split it into separate calls");
+    expect(advice.hint).toContain("arbitrary code");
+    expect(advice.hint).not.toContain("allowedCommands");
+  });
+
+  it("keeps both cautions for a chain of file operations", () => {
+    const advice = suggestCommandAdvice("rm -rf build && mv out dist");
+    expect(advice.kind).toBe("composed");
+    expect(advice.hint).toContain("split it into separate calls");
+    expect(advice.hint).toContain("write/edit tools");
+  });
 });
