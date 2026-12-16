@@ -1,6 +1,6 @@
 import { HarnessError } from "../errors.js";
 import type { Session } from "../session/store.js";
-import { checkAllowedPaths, type PathViolation } from "./allowed-paths.js";
+import { builtinScratchRule, checkAllowedPaths, type PathViolation } from "./allowed-paths.js";
 import type {
   GateApproval,
   GateCheckSummary,
@@ -20,6 +20,11 @@ export interface ChangeGateOptions {
    * that would bring in anything else is refused with gate_path_not_allowed.
    */
   allowedPaths?: readonly string[];
+  /**
+   * Whether a branch may carry repository-root scratch files. Default false: the
+   * gate applies a built-in minimum even when nobody configured allowedPaths.
+   */
+  allowRootScratchFiles?: boolean;
 }
 
 const DEFAULT_APPROVAL_TTL_SECONDS = 15 * 60;
@@ -34,6 +39,7 @@ export class ChangeGate {
   private readonly now: () => Date;
   private readonly approvalTtlSeconds: number;
   private readonly allowedPaths: readonly string[];
+  private readonly allowRootScratchFiles: boolean;
   private readonly approvals = new Map<string, GateApproval>();
   private readonly merged: GateMergedRecord[] = [];
 
@@ -43,6 +49,7 @@ export class ChangeGate {
     this.now = options.now ?? (() => new Date());
     this.approvalTtlSeconds = options.approvalTtlSeconds ?? DEFAULT_APPROVAL_TTL_SECONDS;
     this.allowedPaths = (options.allowedPaths ?? []).filter((pattern) => pattern.trim() !== "");
+    this.allowRootScratchFiles = options.allowRootScratchFiles === true;
   }
 
   /** Rebuild approval tokens from gate_approved events in a session log. */
@@ -139,7 +146,7 @@ export class ChangeGate {
     }
     // What the branch adds matters as much as whether the suite is green: a merge
     // that carries scratch files into main is a failure nobody tested for.
-    await this.enforceAllowedPaths(input);
+    await this.enforcePaths(input);
     const merged = await this.remote.merge({ branch: input.branch, base: input.base, sha: opened.sha });
     const record: GateMergedRecord = {
       branch: merged.branch,
@@ -163,23 +170,46 @@ export class ChangeGate {
     return merged;
   }
 
-  private async enforceAllowedPaths(input: { branch: string; base: string }): Promise<void> {
-    if (this.allowedPaths.length === 0) return;
+  /**
+   * Two layers, one refusal: the paths a person allowlisted, plus the built-in
+   * minimum that keeps a green suite from carrying scratch files into main.
+   */
+  private async enforcePaths(input: { branch: string; base: string }): Promise<void> {
+    const builtin = !this.allowRootScratchFiles;
+    if (this.allowedPaths.length === 0 && !builtin) return;
     if (typeof this.remote.changedFiles !== "function") {
-      throw new HarnessError(
-        `the ${this.remote.kind} gate cannot list changed files, so allowedPaths cannot be enforced`,
-        "gate_path_not_allowed",
-      );
+      if (this.allowedPaths.length > 0) {
+        throw new HarnessError(
+          `the ${this.remote.kind} gate cannot list changed files, so allowedPaths cannot be enforced`,
+          "gate_path_not_allowed",
+        );
+      }
+      // The built-in rule is a safety net, not a configured policy: an adapter
+      // that cannot list files is not held to it (it still owes its own rules).
+      process.emitWarning(`${this.remote.kind} gate cannot list changed files; the built-in scratch-file rule is skipped`);
+      return;
     }
+
     const changed = await this.remote.changedFiles(input);
-    const report = checkAllowedPaths(changed, this.allowedPaths);
-    if (report.ok) return;
+    const rejected: Array<{ violation: PathViolation; reason: string }> = [];
+    for (const entry of changed) {
+      const file = typeof entry === "string" ? { path: entry } : entry;
+      const outside =
+        this.allowedPaths.length > 0 && !checkAllowedPaths([file], this.allowedPaths).ok
+          ? `outside allowedPaths [${this.allowedPaths.join(", ")}]`
+          : undefined;
+      const builtinHit = builtin ? builtinScratchRule(file.path) : undefined;
+      const reason = outside ?? builtinHit;
+      if (reason !== undefined) rejected.push({ violation: file, reason });
+    }
+    if (rejected.length === 0) return;
+
     const explained: string[] = [];
-    for (const violation of report.violations) {
-      explained.push(await this.explainViolation(input, violation));
+    for (const { violation, reason } of rejected) {
+      explained.push(`${await this.explainViolation(input, violation)} (${reason})`);
     }
     throw new HarnessError(
-      `branch ${input.branch} changes paths outside allowedPaths [${this.allowedPaths.join(", ")}]: ${explained.join(", ")}`,
+      `branch ${input.branch} changes paths the gate does not allow: ${explained.join(", ")}`,
       "gate_path_not_allowed",
     );
   }

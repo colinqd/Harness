@@ -67,6 +67,23 @@ flowchart LR
 - 拒绝**发生在合并之前**，base 不动（测试里有断言）；被拒的分支保持原样，供人查看与修复。
 - 远端适配器如果不会列改动文件（`changedFiles` 未实现），配置了 `allowedPaths` 时会直接拒绝而不是默默放过。
 
+### 2.2 内建最小规则：空配置也不让仓库根变成垃圾场
+
+`allowedPaths` 空数组的语义是「不按清单检查」，但如果它同时意味着「什么都不查」，等于把默认配置变成没有门禁。所以另有一层**内建最小 deny**，**只作用于仓库根**：
+
+| 命中 | 说明 |
+| --- | --- |
+| 根目录 `_*` | `_tmp_check.mjs`、`_peek.mjs` 这类手滑文件 |
+| 根目录 `tmp*` | `tmp_peek.mjs` |
+| 根目录 `*.tmp` / `*.log` / `*.bak` / `*.orig` | 临时输出与本地备份 |
+| `.harness/` 下（`.harness/tmp/` 之外）的 `_*` 与上述扩展名 | `.harness/skills/…`、`hooks/` 是正常内容，`.harness/_draft.json`、`.harness/sessions.log` 不是 |
+
+- 命中即拒，错误码仍是 `gate_path_not_allowed`，信息里明确标注 `(built-in rule: repo-root scratch file)`——让人知道这条不是自己配的。
+- **窄是硬要求**：子目录里的同名文件一律不动（`src/_internal.js` 是谁的文件，由人判断）；只按路径与文件名判断，不看内容。
+- 想放行就在配置里写 `"allowRootScratchFiles": true`（**默认 false**）。默认关着的原因：这一层是给「没人配过门禁」的仓库兜底的，一个随手能关、又没人记得关的规则等于没有规则；而真需要 root 级 scratch 的项目是少数，写一行配置就够。
+- 配了 `allowedPaths` 时内建规则**仍然叠加生效**（两条都查，信息里会标出是哪一条拒绝的）。
+- 适配器不会列改动文件时内建规则跳过（它只是安全网；用户配的 `allowedPaths` 才是硬约束，那种情况照旧拒绝）。
+
 ## 3. 只看快进
 
 本地适配器合并时：

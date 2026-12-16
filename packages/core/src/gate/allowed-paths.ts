@@ -82,3 +82,33 @@ export function checkAllowedPaths(
   }
   return { ok: violations.length === 0, violations };
 }
+
+/**
+ * The built-in minimum the gate enforces even when nobody configured anything:
+ * a branch must not carry repository-root scratch into main.
+ *
+ * Narrow on purpose. It only looks at the repository root (a `_x.js` inside
+ * `src/` is somebody's file, not litter), plus scratch extensions inside
+ * `.harness/` outside `.harness/tmp/` — a skills or hooks file is normal there, a
+ * `.log` or `_draft.json` next to it is not. Anything wider would start refusing
+ * legitimate work, and a rule people turn off protects nobody.
+ */
+const SCRATCH_EXTENSIONS = /\.(?:tmp|log|bak|orig)$/i;
+
+export function builtinScratchRule(path: string): string | undefined {
+  const normalized = normalizePath(path);
+  const name = normalized.slice(normalized.lastIndexOf("/") + 1);
+  const atRoot = !normalized.includes("/");
+  if (atRoot) {
+    if (name.startsWith("_") || /^tmp/i.test(name) || SCRATCH_EXTENSIONS.test(name)) {
+      return "built-in rule: repo-root scratch file";
+    }
+    return undefined;
+  }
+  if (normalized.startsWith(".harness/") && !normalized.startsWith(".harness/tmp/")) {
+    if (name.startsWith("_") || SCRATCH_EXTENSIONS.test(name)) {
+      return "built-in rule: scratch file outside .harness/tmp/";
+    }
+  }
+  return undefined;
+}

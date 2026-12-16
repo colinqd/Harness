@@ -35,6 +35,8 @@ export interface HarnessConfig {
   allowedTools: string[];
   /** Glob list of paths a branch may touch; the gate refuses anything else. Empty = no check. */
   allowedPaths: string[];
+  /** Let a branch carry repository-root scratch files. Default false (the gate refuses them). */
+  allowRootScratchFiles: boolean;
   approvalPolicySource: ApprovalPolicySource;
   safety: {
     mode: SafetyMode;
@@ -88,6 +90,7 @@ const workspaceConfigSchema = z
     allowedCommands: z.array(z.string().trim().min(1)).optional(),
     allowedTools: z.array(z.string().trim().min(1)).optional(),
     allowedPaths: z.array(z.string().trim().min(1)).optional(),
+    allowRootScratchFiles: z.boolean().optional(),
   })
   .passthrough();
 
@@ -144,6 +147,7 @@ export function loadConfig(
   const allowedCommands = overrides.allowedCommands ?? readWorkspaceAllowedCommands(workspace);
   const allowedTools = overrides.allowedTools ?? readWorkspaceAllowedTools(workspace);
   const allowedPaths = overrides.allowedPaths ?? readWorkspaceAllowedPaths(workspace);
+  const allowRootScratchFiles = overrides.allowRootScratchFiles ?? readWorkspaceAllowRootScratchFiles(workspace) ?? false;
   const approvalPolicy: ApprovalPolicy = overrides.approvalPolicy ?? envPolicy ?? filePolicy ?? "interactive";
   const approvalPolicySource: ApprovalPolicySource =
     overrides.approvalPolicy !== undefined
@@ -166,6 +170,7 @@ export function loadConfig(
     allowedCommands,
     allowedTools,
     allowedPaths,
+    allowRootScratchFiles,
     safety: {
       mode: safetyMode,
       source: safetySource,
@@ -241,6 +246,17 @@ function readWorkspaceAllowedCommands(workspace: string): string[] {
   }
 }
 
+function readWorkspaceAllowRootScratchFiles(workspace: string): boolean | undefined {
+  const file = configFileFor(workspace);
+  if (file === undefined) return undefined;
+  try {
+    const parsed = workspaceConfigSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    return parsed.success ? parsed.data.allowRootScratchFiles : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function readWorkspaceAllowedPaths(workspace: string): string[] {
   const file = configFileFor(workspace);
   if (file === undefined) return [];
@@ -281,6 +297,7 @@ const configSchema = z.object({
   allowedCommands: z.array(z.string().min(1)),
   allowedTools: z.array(z.string().min(1)),
   allowedPaths: z.array(z.string().min(1)),
+  allowRootScratchFiles: z.boolean(),
   safety: z.object({
     mode: safetyModeSchema,
     source: z.enum(["cli", "env", "config", "resume", "interactive", "default"]),

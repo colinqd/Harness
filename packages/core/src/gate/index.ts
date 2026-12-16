@@ -12,6 +12,7 @@ export {
 } from "./types.js";
 export { ChangeGate, type ChangeGateOptions } from "./gate.js";
 export {
+  builtinScratchRule,
   checkAllowedPaths,
   globToRegExp,
   isScratchPath,

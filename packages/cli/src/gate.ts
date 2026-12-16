@@ -63,6 +63,7 @@ export async function runGateCommand(argv: string[]): Promise<number> {
         remote: buildRemote(config.workspace, options),
         session,
         allowedPaths: config.allowedPaths,
+        allowRootScratchFiles: config.allowRootScratchFiles,
       });
       const approval = await gate.approve({
         branch,
@@ -100,7 +101,12 @@ export async function runGateCommand(argv: string[]): Promise<number> {
       process.stderr.write(`error: ${describeError(error)}\n`);
       return exitCodeFor(error);
     }
-    const gate = new ChangeGate({ remote, session, allowedPaths: config.allowedPaths });
+    const gate = new ChangeGate({
+      remote,
+      session,
+      allowedPaths: config.allowedPaths,
+      allowRootScratchFiles: config.allowRootScratchFiles,
+    });
     const restored = gate.recover(session);
     if (restored > 0) process.stdout.write(`recovered ${restored} approval token(s) from the gate log\n`);
 

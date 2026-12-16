@@ -43,11 +43,18 @@ function commitFile(repo: Repo, path: string, content: string, message = `add ${
   return repo.git("rev-parse", "HEAD");
 }
 
-function gateFor(repo: Repo, allowedPaths: string[]): ChangeGate {
+function gateFor(repo: Repo, allowedPaths: string[], allowRootScratchFiles = false): ChangeGate {
   return new ChangeGate({
     remote: new LocalGateRemote({ workspace: repo.dir, checks: [PASS] }),
     allowedPaths,
+    allowRootScratchFiles,
   });
+}
+
+async function merged(repo: Repo, allowedPaths: string[], allowRootScratchFiles = false): Promise<unknown> {
+  const gate = gateFor(repo, allowedPaths, allowRootScratchFiles);
+  await gate.approve({ branch: "feature", sha: repo.git("rev-parse", "HEAD"), approver: "colin" });
+  return await gate.merge({ branch: "feature", base: "main" }).catch((thrown: unknown) => thrown);
 }
 
 describe("allowedPaths", () => {
@@ -85,12 +92,39 @@ describe("allowedPaths", () => {
     expect(message).not.toContain("src/format.js");
   });
 
-  it("does not check anything while allowedPaths is empty", async () => {
+  it("still refuses repository-root scratch when allowedPaths is empty, and says the rule is built in", async () => {
     commitFile(repo, "_tmp_check.mjs", "console.log('scratch');\n");
-    const gate = gateFor(repo, []);
-    await gate.approve({ branch: "feature", sha: repo.git("rev-parse", "HEAD"), approver: "colin" });
+    const error = await merged(repo, []);
+    expect(error).toMatchObject({ code: "gate_path_not_allowed" });
+    expect((error as Error).message).toContain("_tmp_check.mjs");
+    expect((error as Error).message).toContain("(built-in rule: repo-root scratch file)");
+  });
 
-    await expect(gate.merge({ branch: "feature", base: "main" })).resolves.toMatchObject({ branch: "feature" });
+  it("leaves a same-named file inside a directory alone", async () => {
+    commitFile(repo, "src/_x.js", "export const x = 1;\n");
+    await expect(merged(repo, [])).resolves.toMatchObject({ branch: "feature" });
+  });
+
+  it("does not touch ordinary configuration and source changes", async () => {
+    commitFile(repo, "harness.config.json", "{}\n");
+    commitFile(repo, ".harness/config.json", "{ \"safety\": { \"mode\": \"standard\" } }\n", "chore: config");
+    commitFile(repo, ".harness/skills/example/SKILL.md", "# skill\n", "docs: skill");
+    await expect(merged(repo, [])).resolves.toMatchObject({ branch: "feature" });
+  });
+
+  it("lets a project opt out with allowRootScratchFiles", async () => {
+    commitFile(repo, "_tmp_check.mjs", "console.log('scratch');\n");
+    await expect(merged(repo, [], true)).resolves.toMatchObject({ branch: "feature" });
+  });
+
+  it("keeps the built-in rule on top of a configured allowlist", async () => {
+    commitFile(repo, "src/format.js", "export const ok = true;\n");
+    commitFile(repo, "_tmp_check.mjs", "console.log('scratch');\n");
+    // "**" would allow every path, so only the built-in rule can be the reason.
+    const error = await merged(repo, ["**"]);
+    expect(error).toMatchObject({ code: "gate_path_not_allowed" });
+    expect((error as Error).message).toContain("(built-in rule: repo-root scratch file)");
+    expect((error as Error).message).not.toContain("outside allowedPaths");
   });
 
   it("matches globs by path segment, so src/** does not cover the repository root", () => {
