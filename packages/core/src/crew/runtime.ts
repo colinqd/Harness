@@ -4,6 +4,7 @@ import type { Artifact } from "../artifacts/types.js";
 import type { HarnessConfig } from "../config.js";
 import { HarnessError } from "../errors.js";
 import { PermissionEngine } from "../permissions/engine.js";
+import { JsonlAuditSink } from "../permissions/audit.js";
 import { createSafetyPolicy } from "../permissions/safety.js";
 import { loadToolRules } from "../permissions/rules.js";
 import type { SessionEventInput } from "../session/event-log.js";
@@ -417,13 +418,15 @@ export class CrewRuntime {
       safetySource: this.config.safety.source,
     });
     const tools = createDefaultRegistry({ maxOutputChars: this.config.toolOutputLimit });
-    const pool = new SubagentPool({ config, provider: this.provider, sessionStore: this.sessions });
+    const auditSink = new JsonlAuditSink(this.config.workspace);
+    const pool = new SubagentPool({ config, provider: this.provider, sessionStore: this.sessions, auditSink });
     tools.register(createSpawnSubagentTool({ pool, parentSession: session, depth: 0 }));
     tools.register(createSpawnCrewThreadTool({ crew: this, parentSession: session, crewDepth: 1 }));
     tools.register(createReportArtifactTool((artifact) => record.artifacts.push(artifact)));
     tools.register(createRaiseAskTool((ask) => record.asks.push(this.withExpiry(ask))));
     const permissions = new PermissionEngine({
       policy: createSafetyPolicy({ mode: config.safety.mode, rules: loadToolRules(config.workspace) }),
+      onAudit: (auditRecord) => auditSink.append(auditRecord),
     });
     const agent = new Agent({
       config,

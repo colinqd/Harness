@@ -5,6 +5,7 @@ import { Agent } from "../agent/agent.js";
 import type { HarnessConfig } from "../config.js";
 import { costOf, loadPricing, type PriceTable } from "../pricing.js";
 import { PermissionEngine } from "../permissions/engine.js";
+import { JsonlAuditSink } from "../permissions/audit.js";
 import { createSafetyPolicy } from "../permissions/safety.js";
 import { loadToolRules } from "../permissions/rules.js";
 import { SessionStore, type Session } from "../session/store.js";
@@ -27,6 +28,8 @@ export interface SubagentPoolOptions {
   sessionStore?: SessionStore;
   /** Defaults to the workspace price table (.harness/pricing.json plus builtin). */
   pricing?: PriceTable;
+  /** Shared sink keeps child/crew audit records in the durable root workspace. */
+  auditSink?: JsonlAuditSink;
   maxConcurrent?: number;
   maxDepth?: number;
 }
@@ -67,6 +70,7 @@ interface SubagentJob {
   options: SubagentRunOptions;
   resolve: (result: SubagentResult) => void;
   reject: (error: unknown) => void;
+  onAbort?: () => void;
 }
 
 const DEFAULT_MAX_CONCURRENT = 3;
@@ -79,6 +83,7 @@ export class SubagentPool {
   private readonly pricing: PriceTable;
   private readonly sessions: SessionStore;
   private readonly maxConcurrent: number;
+  private readonly auditSink: JsonlAuditSink;
   private readonly queue: SubagentJob[] = [];
   private active = 0;
 
@@ -87,6 +92,7 @@ export class SubagentPool {
     this.provider = options.provider;
     this.pricing = options.pricing ?? loadPricing(options.config.workspace);
     this.sessions = options.sessionStore ?? new SessionStore(options.config.sessionDir);
+    this.auditSink = options.auditSink ?? new JsonlAuditSink(options.config.workspace);
     this.maxConcurrent = normalizeLimit(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT, "concurrency");
     this.maxDepth = normalizeLimit(options.maxDepth ?? DEFAULT_MAX_DEPTH, "depth");
   }
@@ -107,11 +113,27 @@ export class SubagentPool {
         "subagent_depth",
       );
     }
+    if (options.signal?.aborted) {
+      throw new HarnessError("subagent cancelled before start", "subagent_cancelled");
+    }
     const args = parseSpawnInput(input);
     return await new Promise<SubagentResult>((resolve, reject) => {
       const job: SubagentJob = { args, options, resolve, reject };
-      if (this.active < this.maxConcurrent) void this.run(job);
-      else this.queue.push(job);
+      if (this.active < this.maxConcurrent) {
+        void this.run(job);
+        return;
+      }
+      this.queue.push(job);
+      if (options.signal) {
+        job.onAbort = () => {
+          const index = this.queue.indexOf(job);
+          if (index < 0) return;
+          this.queue.splice(index, 1);
+          reject(new HarnessError("subagent cancelled while queued", "subagent_cancelled"));
+        };
+        options.signal.addEventListener("abort", job.onAbort, { once: true });
+        if (options.signal.aborted) job.onAbort();
+      }
     });
   }
 
@@ -122,8 +144,12 @@ export class SubagentPool {
   }
 
   private async run(job: SubagentJob): Promise<void> {
+    if (job.onAbort) job.options.signal?.removeEventListener("abort", job.onAbort);
     this.active += 1;
     try {
+      if (job.options.signal?.aborted) {
+        throw new HarnessError("subagent cancelled before start", "subagent_cancelled");
+      }
       job.resolve(await this.execute(job.args, job.options));
     } catch (error) {
       job.reject(error);
@@ -176,6 +202,7 @@ export class SubagentPool {
       );
       const permissions = new PermissionEngine({
         policy: createSafetyPolicy({ mode: this.config.safety.mode, rules: loadToolRules(this.config.workspace) }),
+        onAudit: (record) => this.auditSink.append(record),
       });
       const childConfig: HarnessConfig = {
         ...this.config,

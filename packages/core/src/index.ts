@@ -6,6 +6,11 @@ export * from "./config.js";
 export { Agent, type AgentOptions, type TurnResult } from "./agent/agent.js";
 export {
   RestrictedDirectBackend,
+  BwrapBackend,
+  WindowsJobObjectBackend,
+  SandboxManager,
+  SandboxPolicyError,
+  createDefaultSandboxBackend,
   SandboxViolationError,
   truncateUtf8,
   type RestrictedDirectBackendOptions,
@@ -80,6 +85,8 @@ export {
   type RetryPolicy,
 } from "./providers/retry.js";
 export { Session, SessionStore, newSessionId, type SessionCreateOptions, type SessionInfo } from "./session/store.js";
+export { migrateSessionEvents, type SessionMigrationResult } from "./session/migrations.js";
+export { pruneOverflowDirectory, type OverflowPruneResult, type OverflowRetentionOptions } from "./overflow.js";
 export {
   SESSION_FORMAT_VERSION,
   eventsToMessages,
@@ -119,6 +126,7 @@ export {
   type SafetyMode,
   type SafetyModeSource,
 } from "./permissions/safety.js";
+export { JsonlAuditSink } from "./permissions/audit.js";
 export {
   PermissionEngine,
   type ApprovalHandler,

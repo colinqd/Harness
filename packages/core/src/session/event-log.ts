@@ -188,6 +188,7 @@ export interface PermissionEvent extends SessionEventBase {
   reason: string;
   ruleId?: string;
   approver?: "policy" | "user" | "none";
+  approvalTimedOut?: boolean;
   target?: string;
 }
 
@@ -312,6 +313,8 @@ export function parseSessionLine(line: string): SessionEvent | undefined {
     case "compaction":
     case "turn_end":
     case "error":
+    case "hook_denied":
+    case "hook_event":
       return value as SessionEvent;
     default:
       return undefined;

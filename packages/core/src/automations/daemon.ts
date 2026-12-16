@@ -126,23 +126,62 @@ export class AutomationDaemon {
 
   /** Acquire the single-instance lock and start the loop. */
   start(): DaemonLock {
-    const existing = readDaemonLock(this.pidPath);
-    if (existing && pidAlive(existing.pid)) {
-      throw new HarnessError(
-        `automation daemon already running: pid ${existing.pid} (started ${existing.startedAt})`,
-        "daemon_locked",
-      );
-    }
-    if (existing) {
-      try {
-        unlinkSync(this.pidPath);
-      } catch {
-        // another process may have released it first
-      }
-    }
     mkdirSync(dirname(this.pidPath), { recursive: true });
     const lock: DaemonLock = { pid: process.pid, startedAt: this.now().toISOString() };
-    writeFileSync(this.pidPath, `${JSON.stringify(lock)}\n`, "utf8");
+    if (existsSync(this.pidPath)) {
+      const existing = readDaemonLock(this.pidPath);
+      if (!existing) {
+        throw new HarnessError(
+          "automation daemon lock is unreadable; verify no daemon is running before removing it",
+          "daemon_locked",
+        );
+      }
+      if (pidAlive(existing.pid)) {
+        throw new HarnessError(
+          `automation daemon already running: pid ${existing.pid} (started ${existing.startedAt})`,
+          "daemon_locked",
+        );
+      }
+
+      // Serialize stale-lock reclamation. A competing starter must either see
+      // this recovery guard or win the primary O_EXCL creation; it cannot unlink
+      // a newly-created live lock based on an earlier stale read.
+      const recoveryPath = `${this.pidPath}.recover`;
+      try {
+        writeFileSync(recoveryPath, `${JSON.stringify(lock)}\\n`, { encoding: "utf8", flag: "wx" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+          throw new HarnessError("another process is recovering the automation daemon lock", "daemon_locked");
+        }
+        throw error;
+      }
+      try {
+        const latest = readDaemonLock(this.pidPath);
+        if (
+          !latest ||
+          latest.pid !== existing.pid ||
+          latest.startedAt !== existing.startedAt ||
+          pidAlive(latest.pid)
+        ) {
+          throw new HarnessError("automation daemon lock changed during stale-lock recovery", "daemon_locked");
+        }
+        unlinkSync(this.pidPath);
+      } finally {
+        try {
+          unlinkSync(recoveryPath);
+        } catch {
+          // another recovery attempt may already have cleaned it
+        }
+      }
+    }
+    try {
+      writeFileSync(this.pidPath, `${JSON.stringify(lock)}\n`, { encoding: "utf8", flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        throw new HarnessError("automation daemon lock was acquired by another process", "daemon_locked");
+      }
+      throw error;
+    }
     this.lockHeld = true;
     this.stopping = false;
     this.loopDone = this.loop();
