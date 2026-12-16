@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { z } from "zod";
 import type { ToolDefinition } from "../../types.js";
+import { detectEol, normalizeEol } from "../eol.js";
 import { resolveToolPath, toDisplayPath } from "../path.js";
 
 const input = z.object({
@@ -31,7 +32,10 @@ export const readTool: ToolDefinition<ReadInput> = {
     }
     if (raw === "") return { content: "(empty file)" };
 
-    const lines = raw.split(/\r?\n/);
+    // The model reads LF; the file's own ending goes into metadata so an edit can
+    // put it back.
+    const originalEol = detectEol(raw);
+    const lines = normalizeEol(raw).split("\n");
     const hasTrailingNewline = raw.endsWith("\n");
     if (hasTrailingNewline) lines.pop();
     const start = (args.offset ?? 1) - 1;
@@ -42,6 +46,9 @@ export const readTool: ToolDefinition<ReadInput> = {
     const selected = lines.slice(start, end);
     const numbered = selected.map((line, index) => `${String(start + index + 1).padStart(5)}\t${line}`);
     const suffix = end < lines.length ? `\n[showing lines ${start + 1}-${end} of ${lines.length}]` : "";
-    return { content: `${numbered.join("\n")}${suffix}`, metadata: { path: toDisplayPath(ctx.workspace, target), lines: lines.length } };
+    return {
+      content: `${numbered.join("\n")}${suffix}`,
+      metadata: { path: toDisplayPath(ctx.workspace, target), lines: lines.length, originalEol: originalEol ?? null },
+    };
   },
 };

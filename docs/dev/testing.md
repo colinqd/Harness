@@ -33,6 +33,8 @@
 | CLI 契约 | `tests/cli-json-exit.test.ts` | 五类 `--json` 字段、0/1/2/3 退出码、无 stack、环境错误提示 |
 | 桌面外壳 | `tests/desktop.test.ts` | `--no-open` 只起服务、开窗命令与窗口尺寸、找不到浏览器回落默认、shortcut 默认只打印、`--yes` 写 .cmd + 调 PowerShell 建 .lnk、不覆盖 |
 | Web 控制台（写） | `tests/web-write.test.ts` | 默认只读 403 不写事件、令牌缺失/错误 403、cancel/message/decision 落现有事件并唤醒、外来 Origin 拒绝、令牌不进 HTML、`web-actions.jsonl` 审计 |
+| 换行 | `tests/eol.test.ts` | CRLF 文件用 LF 的 old_string 能命中并回写 CRLF、LF 保持 LF、孤立 `\r` 不被当换行、read 的 `originalEol` 元数据、worktree 写出 `core.autocrlf=false` / `core.eol=lf`、`workspace_config` 事件 |
+| 平台 shell | `tests/bash-shell.test.ts` | Windows 上 `;` / `$(` 被执行前拒绝且文案含 `&&`、引号内的 `;` 不算语法、`&&` 两平台都能跑、工具描述含平台 shell 名、有 git-bash 时 `shell: "posix"` 能跑 POSIX 算术（没有则 skip） |
 | Web 看板 | `tests/web.test.ts` | 列表/单线程接口字段、事件顺序、写入 405、HTML 转义、端口占用、空工作区 |
 | 线程工作区 | `tests/thread-workspace.test.ts` | 仓库内默认 worktree 与新分支、crew 同样、非仓库退化+提示、`--workspace` 覆盖、`thread rm` 清理 |
 | 记忆 | `tests/memory.test.ts` | 增删查、标签过滤、层优先级、预算截断标注、坏行跳过 |

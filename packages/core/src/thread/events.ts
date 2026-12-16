@@ -42,6 +42,20 @@ export interface WorkspaceSnapshotEvent extends ThreadEventBase {
   snapshotHash: string;
 }
 
+/**
+ * Written when a fresh worktree gets its line-ending settings. A worktree whose
+ * settings could not be applied still opens (the file tools normalize anyway),
+ * but the event records it instead of hiding it.
+ */
+export interface WorkspaceConfigEvent extends ThreadEventBase {
+  type: "workspace_config";
+  path: string;
+  /** `{ "core.autocrlf": "false", "core.eol": "lf" }` as written into the repo config. */
+  settings: Record<string, string>;
+  ok: boolean;
+  error?: string;
+}
+
 export interface WaitingEvent extends ThreadEventBase {
   type: "waiting";
   reason: string;
@@ -155,6 +169,7 @@ export type ThreadEvent =
   | TaskEvent
   | WorkspaceFallbackEvent
   | WorkspaceSnapshotEvent
+  | WorkspaceConfigEvent
   | WaitingEvent
   | RunStartedEvent
   | WakeEvent
@@ -186,6 +201,7 @@ const EVENT_TYPES = new Set<string>([
   "task",
   "workspace_fallback",
   "workspace_snapshot",
+  "workspace_config",
   "waiting",
   "run_started",
   "wake",

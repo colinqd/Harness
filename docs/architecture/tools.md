@@ -28,12 +28,12 @@ interface ToolDefinition<Input> {
 
 | 工具 | 输入 | 风险 | 能力 | 幂等 | 关键限制 |
 | --- | --- | --- | --- | --- | --- |
-| `read` | path, offset?, limit? | low | fs.read | 是 | 5 MiB、拒绝二进制、行号输出 |
-| `write` | path, content | medium | fs.write | 是 | 只允许工作区内；自动建父目录 |
-| `edit` | path, old_string, new_string, replace_all? | medium | fs.read+write | 否 | 默认要求唯一匹配，否则报错 |
+| `read` | path, offset?, limit? | low | fs.read | 是 | 5 MiB、拒绝二进制、行号输出、内容是 LF 归一化的（`metadata.originalEol` 记录文件原换行） |
+| `write` | path, content | medium | fs.write | 是 | 只允许工作区内；自动建父目录；覆盖已有文件时按该文件原换行写回 |
+| `edit` | path, old_string, new_string, replace_all? | medium | fs.read+write | 否 | 默认要求唯一匹配，否则报错；匹配前两边都归一化成 LF，命中后按文件原换行写回 |
 | `list` | path?, limit? | low | fs.read | 是 | 非递归，目录优先排序 |
 | `glob` | pattern, path?, limit? | low | fs.read | 是 | 禁止绝对/含 `..` 的模式；跳过 node_modules/.git/.harness |
-| `bash` | command, timeout_ms? | high | process.exec+fs | 否 | 经 SandboxBackend；cwd realpath；静态守卫；超时树回收；64KB 落盘 |
+| `bash` | command, timeout_ms?, shell? | high | process.exec+fs | 否 | 经 SandboxBackend；cwd realpath；静态守卫；超时树回收；64KB 落盘；Windows 默认 cmd.exe（`;` / `$()` 直接拒绝），`shell: "posix"` 走 Git Bash |
 
 为什么没有 `grep` / `apply_patch` / `web_fetch`：M0 的六个工具足够完成“读—改—跑—验证”闭环；增加工具会扩大权限面。`grep` 可由 bash 表达，`apply_patch` 等到 M1 再评估。
 
@@ -91,6 +91,23 @@ Agent 只负责编排，不认识具体工具；Registry 只负责“参数对�
 - 每流 64 KiB 返回上限，完整输出写 `.harness/overflow`；UTF-8 码点边界截断，中文不乱码。
 - env 白名单，默认不把 `OPENAI_API_KEY` 等密钥传给子进程。
 - `AbortSignal` 与超时走同一条树回收路径。
+
+### 5.3 换行（CRLF / LF）
+
+用户级 `core.autocrlf=true` 会把 checkout 变成 CRLF，而模型说的、diff 看到的都是 LF。让 `edit` 做字节相等比较，等于让「用户的 git 配置」决定「工具能不能改文件」——真实现场就是这个后果：`old_string not found in src/index.js`，内容明明一模一样。现在两层各自负责：
+
+- **工具层**（`tools/eol.ts`）：`read` 返回 LF 归一化内容并在 `metadata.originalEol` 里记原文换行（无换行为 `null`）；`edit` 把 haystack 与 `old_string` / `new_string` 都归一成 LF 再匹配，命中后按文件原换行回写；`write` 覆盖已有文件时也按该文件原换行写回，新建文件保持调用方给的内容。孤立的 `\r`（不是 `\r\n`）永远当内容，不参与归一化，所以二进制/异常内容不会被误改。
+- **运行时层**（`ThreadRuntime`）：新建 worktree 后在该仓库本地配置里写 `core.autocrlf=false` 与 `core.eol=lf`，并追加一条 `workspace_config` 线程事件（写入失败时 `ok: false` + git 原文，不静默）。这条只影响这个仓库的本地配置，不改用户全局；同一台机器上的其它仓库不受影响。
+
+两层都做是因为它们防的不是同一件事：配置层让**新** checkout 就是 LF，工具层保证**已经**是 CRLF 的文件仍然可编辑（提交历史里既有 CRLF 文件、或用户在非仓库目录里编辑时，配置层帮不上忙）。
+
+### 5.4 平台 shell 与 `shell: "posix"`
+
+`bash` 工具在 Windows 上经 `cmd.exe` 执行，POSIX 风格命令（`ls -la src; ls -la tests`、`npm test; tail -2`、`$(...)`）不是语法错误，而是被整串当成参数交给第一个程序——模型看到的是 `ls: unknown option -- ;`，学不到任何东西。所以：
+
+- 工具描述按平台动态生成，写明当前实际使用的 shell（`cmd.exe` 或 `/bin/sh`）与连接符 `&&`。
+- Windows 上命令里出现未加引号的 `;` 或 `$(` 时**不执行**，直接返回 `cmd.exe does not support ';' — join commands with && …`；引号内的 `;` 是参数，不算语法。
+- `shell: "posix"` 在 Windows 上走 Git for Windows 的 `bash.exe`：命令写进工作区内的 `.harness/tmp/posix-*.sh`，并把该 bash 所在目录放进请求级 `PATH`（沙箱的「禁止绝对路径」检查不受影响），跑完即删。找不到 bash 时报错并点明 `HARNESS_POSIX_SHELL`。搜索顺序：`HARNESS_POSIX_SHELL` → PATH 上 `git` 的安装根（`D:\Programs\Git` 这类非标准位置也能找到）→ `%ProgramFiles%\Git` 等；WSL 的 `bash.exe` 是另一个文件系统，故意不用。
 
 **这不是安全沙箱。** 解释器可以绕过静态检查，网络也没有隔离；`restricted-direct` 的 `enforcement` 是 `partial`、`network` 是 `none`。真正的隔离在 M2 的 Linux bwrap/容器或 Windows Job Object 后端，详见 [sandbox-backend](sandbox-backend.md) 与 [ADR-0005](../decisions/ADR-0005-sandbox-backend.md)。
 

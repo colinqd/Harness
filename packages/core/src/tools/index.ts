@@ -15,6 +15,15 @@ export { writeTool } from "./builtin/write.js";
 export { ToolRegistry } from "./registry.js";
 export { inspectBashCommand, touchesProtectedSafetyPath } from "./bash-guard.js";
 export {
+  bashDescription,
+  findPosixShell,
+  platformShell,
+  posixSyntaxHint,
+  stripQuoted,
+  unsupportedPosixSyntax,
+  type PlatformShell,
+} from "./shell.js";
+export {
   assertToolWritablePath,
   isProtectedSafetyTarget,
   resolveToolPath,

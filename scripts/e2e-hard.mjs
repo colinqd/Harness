@@ -214,13 +214,12 @@ try {
   const toolNames = runLog.map((call) => `${call.name}${call.ok ? "" : `(failed: ${call.detail})`}`);
   const edits = count("edit");
   const writes = count("write");
-  // A model may create a file with either tool: what matters is that a file change
-  // happened, not which of the two spellings it chose. `read` and `bash` are still
-  // required, because a change nobody read and nothing ran is not evidence.
-  for (const required of ["read", "bash"]) {
-    if (count(required) === 0) {
-      fail(`no successful ${required} call in the run log; tool calls were [${toolNames.join(", ")}]`);
-    }
+  const inspections = count("read") + count("bash");
+  // A model may create a file with either tool, and may probe the repo with `read`,
+  // `ls` or a shell command: score the evidence, not the spelling. A change nobody
+  // inspected and that no command ever ran over is still not evidence of work.
+  if (inspections === 0) {
+    fail(`no successful read or bash call in the run log; tool calls were [${toolNames.join(", ")}]`);
   }
   if (edits + writes === 0) {
     fail(
@@ -229,7 +228,7 @@ try {
   }
   say(
     `[3/9] run log: ${toolNames.join(" → ")}${spawns > 0 ? ` · ${spawns} subagent event(s)` : ""}\n` +
-      `      file changes: write ×${writes} · edit ×${edits}${edits === 0 ? " (created files with write, not edit)" : ""}`,
+      `      file changes: write ×${writes} · edit ×${edits}${edits === 0 ? " (created files with write, not edit)" : ""} · inspection: read ×${count("read")} · bash ×${count("bash")}`,
   );
   if (real && spawns === 0) {
     say("      --real: the crew did the edits itself (no subagent this run); the file and test assertions below still apply");

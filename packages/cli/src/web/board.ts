@@ -437,6 +437,12 @@ function threadSummary(event: ThreadEvent): string {
       return `fell back to a directory: ${event.reason}`;
     case "workspace_snapshot":
       return `snapshot ${event.changedFiles} tracked / ${event.untrackedFiles} untracked (${event.snapshotHash.slice(0, 12)})`;
+    case "workspace_config": {
+      const settings = Object.entries(event.settings)
+        .map(([key, value]) => `${key}=${value}`)
+        .join(" ");
+      return event.ok ? `worktree config ${settings}` : `worktree config failed (${event.error ?? "unknown"}): ${settings}`;
+    }
     case "waiting":
       return event.reason;
     case "run_started":

@@ -72,12 +72,38 @@ interface ActiveRun {
   controller: AbortController;
 }
 
+interface WorkspaceConfigResult {
+  settings: Record<string, string>;
+  ok: boolean;
+  error?: string;
+}
+
 interface IsolatedWorkspace {
   path: string;
   kind: ThreadWorkspaceKind;
   /** Set when a worktree was wanted but the fallback directory was used instead. */
   reason?: string;
   snapshot?: WorkspaceSnapshotInfo;
+  config?: WorkspaceConfigResult;
+}
+
+/** A fresh worktree pins LF in its own repo config; the file tools also normalize. */
+const WORKTREE_CONFIG: Record<string, string> = { "core.autocrlf": "false", "core.eol": "lf" };
+
+function applyWorktreeConfig(path: string): WorkspaceConfigResult {
+  const errors: string[] = [];
+  for (const [key, value] of Object.entries(WORKTREE_CONFIG)) {
+    const result = spawnSync("git", ["config", "--local", key, value], {
+      cwd: path,
+      encoding: "utf8",
+      timeout: 15_000,
+      windowsHide: true,
+    });
+    if (result.error || result.status !== 0) {
+      errors.push(`${key}: ${(result.stderr ?? "").trim() || result.error?.message || "git config failed"}`);
+    }
+  }
+  return { settings: WORKTREE_CONFIG, ok: errors.length === 0, ...(errors.length > 0 ? { error: errors.join("; ") } : {}) };
 }
 
 type ChildOutcome = { ok: true; report: Report } | { ok: false; error: string; report: Report };
@@ -154,6 +180,15 @@ export class ThreadRuntime {
     }
     if (workspace.snapshot) {
       thread.append({ type: "workspace_snapshot", ...workspace.snapshot });
+    }
+    if (workspace.config) {
+      thread.append({
+        type: "workspace_config",
+        path: workspace.path,
+        settings: workspace.config.settings,
+        ok: workspace.config.ok,
+        ...(workspace.config.error ? { error: workspace.config.error } : {}),
+      });
     }
     if (task) thread.append({ type: "task", task });
 
@@ -514,9 +549,11 @@ export class ThreadRuntime {
           reason = "git worktree add failed (exit " + (result.status ?? "?") + "): " + ((result.stderr ?? "").trim() || "no stderr");
         } else {
           worktreeCreated = true;
+          // Set before the snapshot so the config error, if any, travels with it.
+          const config = applyWorktreeConfig(path);
           try {
             const snapshot = captureWorkspaceSnapshot(sourceWorkspace, path);
-            return { path, kind: "worktree", snapshot };
+            return { path, kind: "worktree", snapshot, config };
           } catch (error) {
             reason = "workspace snapshot failed: " + (error instanceof Error ? error.message : String(error));
           }
