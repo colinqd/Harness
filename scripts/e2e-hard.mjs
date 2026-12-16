@@ -5,6 +5,7 @@
  *
  *   node scripts/e2e-hard.mjs            # scripted mock provider, offline, CI-safe
  *   node scripts/e2e-hard.mjs --real     # real model from OPENAI_* (prints real cost)
+ *   node scripts/e2e-hard.mjs --no-delegate # accept a crew that does the work itself
  *   node scripts/e2e-hard.mjs --keep     # keep the temp repo even when the run passes
  *
  * A failing run always keeps its temp repo and prints the path, so the session
@@ -31,6 +32,9 @@ import { explainProviderFailure, modelFromArgv, providerForE2E, providerLine } f
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const real = process.argv.includes("--real");
+// Default: this is an e2e about delegating, so a run that does the work itself
+// fails. --no-delegate accepts that shape and checks only the outcome.
+const requireDelegation = !process.argv.includes("--no-delegate");
 const keep = process.argv.includes("--keep") || Boolean(process.env.HARNESS_E2E_KEEP);
 const scenario = process.env.HARNESS_E2E_HARD_SCENARIO ?? "scripted";
 const dir = mkdtempSync(join(tmpdir(), "harness-e2e-hard-"));
@@ -76,11 +80,17 @@ function runTests(cwd) {
 }
 
 const TASK = {
-  goal: "Extract the name formatting in src/index.js into a new src/format.js helper, use it from index.js, and cover it with tests/format.test.js.",
+  goal: [
+    "Extract the name formatting in src/index.js into a new src/format.js helper, use it from index.js,",
+    "and cover it with tests/format.test.js.",
+    "You MUST delegate the implementation with spawn_subagent at least once; do the reading and the final",
+    "verification yourself and let the subagent make the file changes.",
+  ].join(" "),
   done_criteria: [
     'src/format.js 存在，且 formatName("ada lovelace") 返回 "Ada Lovelace"',
     "src/index.js 包含从 ./format.js 导入的 formatName，并在 greet 里使用它",
     "tests/format.test.js 存在，且 npm test 退出码 0",
+    "`spawn_subagent` 至少返回一个 Report，且父线程日志里存在 subagent_report 事件",
   ],
   scope_out: ["不要改动 tests/basic.test.js 里的断言", "不要新增依赖"],
 };
@@ -171,7 +181,7 @@ try {
   // allowed because a person listed them in allowedTools, and the shell call is
   // allowed because `npm test` is in allowedCommands. This is the real shape of an
   // unattended run, not a permissive shortcut.
-  const allowedCommands = ["npm test"];
+  const allowedCommands = ["npm test", "node --test"];
   const allowedTools = ["spawn_subagent", "write", "edit"];
   const config = {
     ...setup.config,
@@ -214,6 +224,7 @@ try {
       if (event.type === "tool_result") {
         runLog.push({
           session: info.id,
+          callId: event.callId,
           name: event.name,
           ok: event.ok,
           // A failed call is only diagnosable with its reason next to it.
@@ -259,9 +270,28 @@ try {
   // A refused call has to explain itself: the engine's reason now names the config
   // entry that would allow it, so a failure never reads as a mystery.
   const refusals = runLog.filter((call) => !call.ok && /approval|allowedTools|allowedCommands/.test(call.detail ?? ""));
-  for (const refusal of refusals) say(`      refused: ${refusal.name} → ${refusal.detail}`);
+  // callId → call input, so a refusal can print what the model actually tried to run.
+  const callInputs = new Map();
+  for (const info of allSessions) {
+    for (const event of sessions.resume(info.id).events) {
+      if (event.type !== "assistant_message") continue;
+      for (const block of event.blocks) {
+        if (block.type === "tool_call") callInputs.set(block.id, { name: block.name, input: block.input });
+      }
+    }
+  }
+  const describeCall = (call) => {
+    const meta = callInputs.get(call.callId);
+    const command = meta && typeof meta.input === "object" && meta.input !== null ? meta.input.command : undefined;
+    return typeof command === "string" ? `${call.name} ${JSON.stringify(command)}` : call.name;
+  };
+  for (const refusal of refusals) say(`      refused: ${describeCall(refusal)} → ${refusal.detail}`);
   if (spawns < 2) {
-    fail(`the crew never completed a subagent spawn (subagent events: ${spawns}); refusals: ${refusals.map((call) => call.detail).join("; ") || "none recorded"}`);
+    const detail = `subagent events: ${spawns}; refusals: ${refusals.map((call) => `${describeCall(call)} → ${call.detail}`).join("; ") || "none recorded"}`;
+    if (requireDelegation) fail(`the crew never completed a subagent spawn (${detail})`);
+    say(`      --no-delegate: the crew did the work itself instead of delegating (${detail})`);
+  } else {
+    say("      delegation: subagent spawned and its Report reached the parent");
   }
   if (real && spawns === 0) {
     say("      --real: the crew did the edits itself (no subagent this run); the file and test assertions below still apply");
@@ -387,7 +417,7 @@ try {
       ...config,
       workspace: approvalDir,
       safety: { mode: "standard", source: "cli" },
-      allowedCommands: ["npm test"],
+      allowedCommands: ["npm test", "node --test"],
     };
     const approvalRuntime = new ThreadRuntime({ workspaceRoot: approvalDir, approvalPolicy: "auto" });
     const approvalCrew = new CrewRuntime({
@@ -565,7 +595,7 @@ function scriptedWriteOnly() {
     call("e2e-hard-write-format", "write", { path: "src/format.js", content: formatSource }),
     call("e2e-hard-write-index", "write", { path: "src/index.js", content: indexSource }),
     call("e2e-hard-write-test", "write", { path: "tests/format.test.js", content: formatTest }),
-    call("e2e-hard-bash", "bash", { command: "npm test 2>&1 | tail -20", timeout_ms: 120_000 }),
+    call("e2e-hard-bash", "bash", { command: "npm test", timeout_ms: 120_000 }),
     text("Wrote src/format.js, rewrote src/index.js to use it, added tests/format.test.js; npm test is green."),
     conclusionText(),
   ];

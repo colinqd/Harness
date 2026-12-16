@@ -31,6 +31,13 @@ describe("built-in tools", () => {
     expect(result.content).not.toContain("gamma");
   });
 
+  it("points at list/glob when read is handed a directory", async () => {
+    mkdirSync(join(workspace.dir, "src"), { recursive: true });
+    const result = await registry.execute("read", { path: "src" }, ctx, "c-dir");
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("not a file (directory)");
+    expect(result.content).toContain("list or glob");
+  });
   it("refuses to read outside the workspace", async () => {
     writeFileSync(join(workspace.dir, "inside.txt"), "ok");
     const result = await registry.execute("read", { path: "../outside.txt" }, ctx, "c2");

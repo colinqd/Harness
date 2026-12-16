@@ -23,7 +23,11 @@ export const readTool: ToolDefinition<ReadInput> = {
     const target = resolveToolPath(ctx.workspace, args.path, ctx.safetyMode);
     if (!existsSync(target)) return { content: `file not found: ${args.path}`, isError: true };
     const stat = statSync(target);
-    if (stat.isDirectory()) return { content: `not a file (directory): ${args.path}`, isError: true };
+    if (stat.isDirectory())
+      return {
+        content: `not a file (directory): ${args.path} — use list or glob to look inside a directory`,
+        isError: true,
+      };
     if (stat.size > 5 * 1024 * 1024) return { content: `file is too large (${stat.size} bytes, limit 5 MiB)`, isError: true };
 
     const raw = readFileSync(target, "utf8");
