@@ -179,6 +179,8 @@ describe("harness desktop", () => {
 
     expect(result.code).toBe(0);
     const cmd = readFileSync(join(desktopDir, "MyHarness.cmd"), "utf8");
+    expect(cmd).toContain('cd /d "%~dp0"');
+    expect(cmd.indexOf('cd /d "%~dp0"')).toBeLessThan(cmd.indexOf(`cd /d "${workspace.dir}"`));
     expect(cmd).toContain("harness desktop --port 7791");
     expect(cmd).toContain(`cd /d "${workspace.dir}"`);
     expect(scripts).toHaveLength(1);

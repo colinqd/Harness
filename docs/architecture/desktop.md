@@ -42,7 +42,7 @@ harness desktop shortcut --name MyHarness --yes # 真写到桌面
 harness desktop shortcut --force                # 覆盖已存在的同名文件
 ```
 
-- 生成 `<桌面>\<name>.cmd`（`cd /d "<workspace>"` + `harness desktop --port <port> --cwd "<workspace>"`）与 `<桌面>\<name>.lnk`。
+- 生成 `<桌面>\<name>.cmd`（先 `cd /d "%~dp0"` 保证双击时从快捷方式所在目录起步，再 `cd /d "<workspace>"` + `harness desktop --port <port> --cwd "<workspace>"`）与 `<桌面>\<name>.lnk`。
 - `.lnk` 通过 PowerShell 的 `WScript.Shell` 创建（`TargetPath` 指向 .cmd，`WorkingDirectory` 是仓库路径，图标用 `shell32.dll,13`），不依赖任何第三方工具。
 - 桌面目录：Windows 依次找 `%USERPROFILE%\Desktop`、`%USERPROFILE%\OneDrive\Desktop`、`%USERPROFILE%\OneDrive\桌面`（`OneDrive` 环境变量也参与），都没有就回落到 `Desktop`；macOS/Linux 用 `~/Desktop`。
 - **默认不落盘**：只打印路径与 `.cmd` 内容，`--yes` 才写。已存在同名文件时不覆盖（输出 `kept the existing shortcut`），`--force` 才覆盖。
