@@ -134,6 +134,17 @@ export {
 } from "./permissions/safety.js";
 export { JsonlAuditSink } from "./permissions/audit.js";
 export {
+  APPROVAL_POLICIES,
+  NO_APPROVER_HINT,
+  autoApprover,
+  isApprovalPolicy,
+  isReadOnlyTool,
+  noApproverReason,
+  parseApprovalPolicy,
+  type ApprovalPolicy,
+  type ApprovalPolicySource,
+} from "./permissions/approval.js";
+export {
   PermissionEngine,
   type ApprovalHandler,
   type AuditRecord,

@@ -6,6 +6,7 @@ import type { HarnessConfig } from "../config.js";
 import { costOf, loadPricing, type PriceTable } from "../pricing.js";
 import { PermissionEngine } from "../permissions/engine.js";
 import { JsonlAuditSink } from "../permissions/audit.js";
+import { autoApprover, NO_APPROVER_HINT } from "../permissions/approval.js";
 import { createSafetyPolicy } from "../permissions/safety.js";
 import { loadToolRules } from "../permissions/rules.js";
 import { SessionStore, type Session } from "../session/store.js";
@@ -200,8 +201,11 @@ export class SubagentPool {
           depth: options.parentDepth + 1,
         }),
       );
+      const approver = autoApprover(this.config.approvalPolicy, this.config.safety.mode);
       const permissions = new PermissionEngine({
         policy: createSafetyPolicy({ mode: this.config.safety.mode, rules: loadToolRules(this.config.workspace) }),
+        ...(approver ? { approval: approver } : {}),
+        noApproverHint: NO_APPROVER_HINT,
         onAudit: (record) => this.auditSink.append(record),
       });
       const childConfig: HarnessConfig = {

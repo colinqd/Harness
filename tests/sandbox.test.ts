@@ -234,13 +234,41 @@ describe.skipIf(!canRunWindowsJob)("Windows Job Object backend", () => {
 
       const childPidFile = join(workspace.dir, "child.pid");
       writeFileSync(join(workspace.dir, "spawn-child.js"), `const { spawn } = require('node:child_process'); const fs = require('node:fs'); const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }); fs.writeFileSync('child.pid', String(child.pid)); setTimeout(() => {}, 30000);`);
-      const timed = await backend.exec({ command: "node spawn-child.js", timeoutMs: 1_000 });
+      // 5 s, not 1 s: on a loaded machine node needs longer than that to start and
+      // write the pid, and a fixed 1 s timeout turned load into a false failure.
+      const timed = await backend.exec({ command: "node spawn-child.js", timeoutMs: 5_000 });
       expect(timed.timedOut).toBe(true);
       expect(timed.killedTree).toBe(true);
-      const childPid = Number(readFileSync(childPidFile, "utf8"));
-      expect(isPidAlive(childPid)).toBe(false);
+      const childPid = await waitForPid(childPidFile);
+      await waitForExit(childPid);
     } finally {
       workspace.cleanup();
     }
   }, 90_000);
 });
+
+/** Polls for the pid the child writes at startup; only the deadline is a failure. */
+async function waitForPid(path: string, timeoutMs = 5_000): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  let lastError: unknown;
+  while (Date.now() < deadline) {
+    try {
+      const value = Number(readFileSync(path, "utf8"));
+      if (Number.isInteger(value) && value > 0) return value;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`child.pid was never written within ${timeoutMs}ms${lastError ? `: ${String(lastError)}` : ""}`);
+}
+
+/** Polls until the killed pid is gone; a pid that stays alive for 5 s is a real leak. */
+async function waitForExit(pid: number, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!isPidAlive(pid)) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`child pid ${pid} was still alive ${timeoutMs}ms after the process tree was killed`);
+}

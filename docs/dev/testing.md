@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | 纯函数/策略 | `tests/context.test.ts`、`tests/permissions.test.ts` | 预算、压缩、allow/ask/deny |
 | 工具集成 | `tests/tools.test.ts` | 文件读写、glob、bash、越界、截断 |
-| 执行后端 | `tests/sandbox.test.ts` | realpath、taskkill 树回收、AbortSignal、64KB 中文截断、env 白名单 |
+| 执行后端 | `tests/sandbox.test.ts` | realpath、taskkill 树回收、AbortSignal、64KB 中文截断、env 白名单；Windows Job Object 用例先给子进程 5 秒启动窗口、再用轮询等 pid 文件与进程消失（固定 1 秒在并发负载下会假失败） |
 | 会话 | `tests/session.test.ts` | append、恢复、损坏行、fork、id 校验 |
 | Agent 循环 | `tests/agent.test.ts` | 工具回传、拒绝、未知工具、maxSteps、中断、恢复 |
 | Provider | `tests/openai-provider.test.ts` | 请求映射、响应解析、HTTP 错误 |
@@ -33,6 +33,7 @@
 | CLI 契约 | `tests/cli-json-exit.test.ts` | 五类 `--json` 字段、0/1/2/3 退出码、无 stack、环境错误提示 |
 | 桌面外壳 | `tests/desktop.test.ts` | `--no-open` 只起服务、开窗命令与窗口尺寸、找不到浏览器回落默认、shortcut 默认只打印、`--yes` 写 .cmd + 调 PowerShell 建 .lnk、不覆盖 |
 | Web 控制台（写） | `tests/web-write.test.ts` | 默认只读 403 不写事件、令牌缺失/错误 403、cancel/message/decision 落现有事件并唤醒、外来 Origin 拒绝、令牌不进 HTML、`web-actions.jsonl` 审计 |
+| 审批策略 | `tests/approval-policy.test.ts` | interactive 下 ask 失败且文案带 `--approval auto-read` / `--yes`、四层优先级、auto-read 只放行只读、auto 放行写但仍拒绝 deny 规则、线程事件记录策略且子线程继承、离线 crew 在 auto 下能跑 bash、high-risk 在 standard 下即使 auto 也不批 |
 | 换行 | `tests/eol.test.ts` | CRLF 文件用 LF 的 old_string 能命中并回写 CRLF、LF 保持 LF、孤立 `\r` 不被当换行、read 的 `originalEol` 元数据、worktree 写出 `core.autocrlf=false` / `core.eol=lf`、`workspace_config` 事件 |
 | 平台 shell | `tests/bash-shell.test.ts` | Windows 上 `;` / `$(` 被执行前拒绝且文案含 `&&`、引号内的 `;` 不算语法、`&&` 两平台都能跑、工具描述含平台 shell 名、有 git-bash 时 `shell: "posix"` 能跑 POSIX 算术（没有则 skip） |
 | Web 看板 | `tests/web.test.ts` | 列表/单线程接口字段、事件顺序、写入 405、HTML 转义、端口占用、空工作区 |

@@ -15,6 +15,7 @@ import {
 } from "@harness/core";
 import { writeJsonLine, type ExitCode } from "./exit.js";
 import { setupProvider } from "./runtime.js";
+import { loadConfig } from "@harness/core";
 import { toRow } from "./web/board.js";
 
 export const THREAD_USAGE = [
@@ -50,9 +51,16 @@ export async function runThreadCommand(argv: string[], deps: ThreadCommandDeps =
     return 2;
   }
 
+  // The thread log records who answers ask-level calls: read it from the same
+  // env/config chain the CLI uses, before any thread exists.
+  const runtimeConfig = loadConfig(
+    { ...(flags.cwd ? { workspace: flags.cwd } : {}) },
+    deps.env ?? process.env,
+  );
   const runtime = new ThreadRuntime({
     workspaceRoot: resolve(flags.cwd ?? process.cwd()),
     maxConcurrent: concurrencyFromEnv(),
+    approvalPolicy: runtimeConfig.approvalPolicy,
   });
 
   switch (action) {

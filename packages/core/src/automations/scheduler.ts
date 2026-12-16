@@ -4,6 +4,7 @@ import type { HarnessConfig } from "../config.js";
 import { HarnessError } from "../errors.js";
 import { PermissionEngine } from "../permissions/engine.js";
 import { JsonlAuditSink } from "../permissions/audit.js";
+import { autoApprover, NO_APPROVER_HINT } from "../permissions/approval.js";
 import { createSafetyPolicy } from "../permissions/safety.js";
 import { loadToolRules } from "../permissions/rules.js";
 import { costOf, loadPricing, type PriceTable } from "../pricing.js";
@@ -257,6 +258,10 @@ export class Scheduler {
       tools: createDefaultRegistry({ maxOutputChars: this.config.toolOutputLimit }),
       permissions: new PermissionEngine({
         policy: createSafetyPolicy({ mode: config.safety.mode, rules: loadToolRules(config.workspace) }),
+        ...(autoApprover(this.config.approvalPolicy, config.safety.mode)
+          ? { approval: autoApprover(this.config.approvalPolicy, config.safety.mode)! }
+          : {}),
+        noApproverHint: NO_APPROVER_HINT,
         onAudit: (record) => auditSink.append(record),
       }),
       session,

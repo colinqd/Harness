@@ -1,4 +1,12 @@
-import { SAFETY_MODES, type ProviderKind, type SafetyMode, VERSION } from "@harness/core";
+import {
+  APPROVAL_POLICIES,
+  SAFETY_MODES,
+  isApprovalPolicy,
+  type ApprovalPolicy,
+  type ProviderKind,
+  type SafetyMode,
+  VERSION,
+} from "@harness/core";
 
 export interface CliArgs {
   headless?: string;
@@ -8,6 +16,7 @@ export interface CliArgs {
   cwd?: string;
   sessionDir?: string;
   safety?: SafetyMode;
+  approval?: ApprovalPolicy;
   yes: boolean;
   yesOff: boolean;
   noStream: boolean;
@@ -77,6 +86,14 @@ export function parseArgs(argv: string[]): { args: CliArgs; errors: string[] } {
         } else args.safety = value as SafetyMode;
         break;
       }
+      case "--approval": {
+        const value = takeValue();
+        if (!value) errors.push(`--approval requires a policy (${APPROVAL_POLICIES.join("|")})`);
+        else if (!isApprovalPolicy(value)) {
+          errors.push(`--approval must be ${APPROVAL_POLICIES.join("|")}`);
+        } else args.approval = value;
+        break;
+      }
       case "--yes":
       case "-y":
         args.yes = true;
@@ -136,7 +153,8 @@ export function usage(): string {
     "  --cwd <path>                    workspace root (default: cwd)",
     "  --session-dir <path>            event log directory (default: <workspace>/.harness/sessions)",
     "  --no-stream                     disable SSE streaming (mock is always non-streaming)",
-    "  --yes, -y                       auto-approve ask-level tool calls",
+    "  --approval <policy>             interactive (default) | auto-read | auto: who answers ask-level calls in headless runs",
+    "  --yes, -y                       auto-approve ask-level tool calls (same as --approval auto)",
     "  --json                          one line of JSON for list commands (threads, auto list,",
     "                                  memory list, models, crew new)",
     "",

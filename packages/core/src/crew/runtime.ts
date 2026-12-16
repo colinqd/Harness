@@ -5,6 +5,7 @@ import type { HarnessConfig } from "../config.js";
 import { HarnessError } from "../errors.js";
 import { PermissionEngine } from "../permissions/engine.js";
 import { JsonlAuditSink } from "../permissions/audit.js";
+import { autoApprover, NO_APPROVER_HINT } from "../permissions/approval.js";
 import { createSafetyPolicy } from "../permissions/safety.js";
 import { loadToolRules } from "../permissions/rules.js";
 import type { SessionEventInput } from "../session/event-log.js";
@@ -424,8 +425,11 @@ export class CrewRuntime {
     tools.register(createSpawnCrewThreadTool({ crew: this, parentSession: session, crewDepth: 1 }));
     tools.register(createReportArtifactTool((artifact) => record.artifacts.push(artifact)));
     tools.register(createRaiseAskTool((ask) => record.asks.push(this.withExpiry(ask))));
+    const approver = autoApprover(this.config.approvalPolicy, config.safety.mode);
     const permissions = new PermissionEngine({
       policy: createSafetyPolicy({ mode: config.safety.mode, rules: loadToolRules(config.workspace) }),
+      ...(approver ? { approval: approver } : {}),
+      noApproverHint: NO_APPROVER_HINT,
       onAudit: (auditRecord) => auditSink.append(auditRecord),
     });
     const agent = new Agent({

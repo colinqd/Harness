@@ -1,3 +1,4 @@
+import { noApproverReason } from "./approval.js";
 import type { PolicyVerdict, PermissionPolicy, PermissionRequest } from "./policy.js";
 
 export interface AuthorizeRequest extends PermissionRequest {
@@ -32,6 +33,8 @@ export interface PermissionEngineOptions {
   approval?: ApprovalHandler;
   /** Maximum time an interactive approval may remain pending. Defaults to 60 seconds. */
   approvalTimeoutMs?: number;
+  /** Appended to the reason when an ask has nobody to answer it. */
+  noApproverHint?: string;
   /** Synchronous sink; exceptions fail closed and prevent tool execution. */
   onAudit?: (record: AuditRecord) => void;
 }
@@ -104,7 +107,7 @@ export class PermissionEngine {
       result = {
         allowed: false,
         decision: "ask",
-        reason: "approval required but no approver is available",
+        reason: noApproverReason(this.options.noApproverHint),
         ...(verdict.ruleId ? { ruleId: verdict.ruleId } : {}),
         approver: "none",
       };

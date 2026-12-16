@@ -1,5 +1,7 @@
 import {
   Agent,
+  autoApprover,
+  NO_APPROVER_HINT,
   MockProvider,
   OpenAIProvider,
   PermissionEngine,
@@ -11,6 +13,7 @@ import {
   resolveModel,
   type AgentEvent,
   type ApprovalHandler,
+  type ApprovalPolicy,
   type ConfigOverrides,
   type HarnessConfig,
   type Provider,
@@ -65,6 +68,7 @@ export interface ProviderSetupOptions {
   providerKind?: ProviderKind;
   sessionDir?: string;
   safety?: SafetyMode;
+  approvalPolicy?: ApprovalPolicy;
   stream?: boolean;
   /** Test seams. */
   env?: NodeJS.ProcessEnv;
@@ -92,6 +96,7 @@ export async function setupProvider(options: ProviderSetupOptions = {}): Promise
     ...(options.providerKind ? { provider: options.providerKind } : {}),
     ...(options.sessionDir ? { sessionDir: options.sessionDir } : {}),
     ...(options.safety ? { safety: { mode: options.safety } } : {}),
+    ...(options.approvalPolicy ? { approvalPolicy: options.approvalPolicy } : {}),
     ...(options.stream !== undefined ? { stream: options.stream } : {}),
   };
   const config = loadConfig(overrides, env);
@@ -138,12 +143,15 @@ export function createAgent(options: CreateAgentOptions): Agent {
   const tools = createDefaultRegistry({ maxOutputChars: options.config.toolOutputLimit });
   for (const tool of options.extraTools ?? []) tools.register(tool);
   const approval: ApprovalHandler | undefined =
-    options.approval ?? (options.autoApprove ? async () => true : undefined);
+    options.approval ??
+    autoApprover(options.config.approvalPolicy, options.config.safety.mode) ??
+    (options.autoApprove ? async () => true : undefined);
   const auditSink = new JsonlAuditSink(options.config.workspace);
   const permissions = new PermissionEngine({
     policy: createSafetyPolicy({ mode: options.config.safety.mode, rules: loadToolRules(options.config.workspace) }),
     ...(approval ? { approval } : {}),
     approvalTimeoutMs: 60_000,
+    noApproverHint: NO_APPROVER_HINT,
     onAudit: (record) => auditSink.append(record),
   });
 

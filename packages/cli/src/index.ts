@@ -105,6 +105,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     ...(args.model ? { model: args.model } : {}),
     ...(args.sessionDir ? { sessionDir: args.sessionDir } : {}),
     ...(args.safety ? { safety: args.safety } : {}),
+    ...(args.approval ? { approvalPolicy: args.approval } : {}),
     ...(args.noStream ? { stream: false } : {}),
   });
   const config = setup.config;

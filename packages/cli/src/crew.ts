@@ -69,7 +69,10 @@ export async function runCrewCommand(argv: string[], deps: CrewCommandDeps = {})
   const provider = setup.provider;
   if (!json) process.stdout.write(`provider ${provider.id} (${provider.model})\n`);
 
-  const runtime = new ThreadRuntime({ workspaceRoot: config.workspace });
+  const runtime = new ThreadRuntime({
+    workspaceRoot: config.workspace,
+    approvalPolicy: config.approvalPolicy,
+  });
   const crew = new CrewRuntime({ runtime, config, provider });
   const task: CrewTaskInput = {
     goal,

@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
+import type { ApprovalPolicy } from "../permissions/approval.js";
 import { HarnessError } from "../errors.js";
 import {
   THREAD_FORMAT_VERSION,
@@ -24,6 +25,7 @@ export interface ThreadCreateOptions {
   workspaceKind?: ThreadWorkspaceKind;
   model: string;
   id?: string;
+  approvalPolicy?: ApprovalPolicy;
 }
 
 export interface ThreadInfo {
@@ -237,6 +239,7 @@ export class ThreadStore {
       workspace: resolve(options.workspace),
       workspaceKind: options.workspaceKind ?? "directory",
       model: options.model,
+      ...(options.approvalPolicy ? { approvalPolicy: options.approvalPolicy } : {}),
     });
     return thread;
   }

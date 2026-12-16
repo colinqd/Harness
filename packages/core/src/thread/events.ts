@@ -1,3 +1,4 @@
+import type { ApprovalPolicy } from "../permissions/approval.js";
 import type { Usage } from "../types.js";
 import type { Ask, Report, Task, ThreadCost } from "./types.js";
 
@@ -19,6 +20,8 @@ export interface ThreadStartEvent extends ThreadEventBase {
   workspace: string;
   workspaceKind: ThreadWorkspaceKind;
   model: string;
+  /** Who answers ask-level tool calls in this thread; recorded so it is never silent. */
+  approvalPolicy?: ApprovalPolicy;
 }
 
 export interface TaskEvent extends ThreadEventBase {

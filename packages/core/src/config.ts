@@ -3,6 +3,12 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { HarnessError } from "./errors.js";
 import {
+  isApprovalPolicy,
+  parseApprovalPolicy,
+  type ApprovalPolicy,
+  type ApprovalPolicySource,
+} from "./permissions/approval.js";
+import {
   isSafetyMode,
   parseSafetyMode,
   type SafetyMode,
@@ -20,6 +26,9 @@ export interface HarnessConfig {
   apiKey?: string;
   /** @deprecated Legacy approval switch. The CLI policy is driven by safety.mode. */
   approvalMode: ApprovalMode;
+  /** Who answers ask-level verdicts: a person (interactive) or the run itself. */
+  approvalPolicy: ApprovalPolicy;
+  approvalPolicySource: ApprovalPolicySource;
   safety: {
     mode: SafetyMode;
     source: SafetyModeSource;
@@ -67,6 +76,7 @@ const workspaceConfigSchema = z
         mode: safetyModeSchema,
       })
       .optional(),
+    approvalPolicy: z.enum(["interactive", "auto-read", "auto"]).optional(),
   })
   .passthrough();
 
@@ -115,6 +125,21 @@ export function loadConfig(
               : "cli"
             : "default");
 
+  // CLI flag > HARNESS_APPROVAL (policy words only; ask/allow/deny stay legacy) >
+  // .harness/config.json > interactive.
+  const envPolicyRaw = env.HARNESS_APPROVAL?.trim();
+  const envPolicy = envPolicyRaw && isApprovalPolicy(envPolicyRaw.toLowerCase()) ? parseApprovalPolicy(envPolicyRaw) : undefined;
+  const filePolicy = readWorkspaceApprovalPolicy(workspace);
+  const approvalPolicy: ApprovalPolicy = overrides.approvalPolicy ?? envPolicy ?? filePolicy ?? "interactive";
+  const approvalPolicySource: ApprovalPolicySource =
+    overrides.approvalPolicy !== undefined
+      ? "cli"
+      : envPolicy !== undefined
+        ? "env"
+        : filePolicy !== undefined
+          ? "config"
+          : "default";
+
   const config: HarnessConfig = {
     workspace,
     provider,
@@ -122,6 +147,8 @@ export function loadConfig(
     baseUrl: overrides.baseUrl ?? env.OPENAI_BASE_URL ?? "https://api.openai.com/v1",
     apiKey,
     approvalMode: overrides.approvalMode ?? parseApproval(env.HARNESS_APPROVAL),
+    approvalPolicy,
+    approvalPolicySource,
     safety: {
       mode: safetyMode,
       source: safetySource,
@@ -164,6 +191,21 @@ function readWorkspaceSafetyMode(workspace: string): SafetyMode | undefined {
   return parsed.data.safety?.mode;
 }
 
+function readWorkspaceApprovalPolicy(workspace: string): ApprovalPolicy | undefined {
+  const preferred = join(workspace, ...CONFIG_PATH);
+  const legacy = join(workspace, CONFIG_FILENAME);
+  const file = existsSync(preferred) ? preferred : existsSync(legacy) ? legacy : undefined;
+  if (file === undefined) return undefined;
+  try {
+    const parsed = workspaceConfigSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    return parsed.success ? parsed.data.approvalPolicy : undefined;
+  } catch {
+    // A broken config file is reported by readWorkspaceSafetyMode with the file name;
+    // this reader only needs the one optional field.
+    return undefined;
+  }
+}
+
 function approvalToSafety(mode: ApprovalMode): SafetyMode {
   if (mode === "allow") return "permissive";
   if (mode === "deny") return "strict";
@@ -177,6 +219,8 @@ const configSchema = z.object({
   baseUrl: z.string().url(),
   apiKey: z.string().optional(),
   approvalMode: z.enum(["ask", "allow", "deny"]),
+  approvalPolicy: z.enum(["interactive", "auto-read", "auto"]),
+  approvalPolicySource: z.enum(["cli", "env", "config", "default"]),
   safety: z.object({
     mode: safetyModeSchema,
     source: z.enum(["cli", "env", "config", "resume", "interactive", "default"]),

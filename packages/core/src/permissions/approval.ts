@@ -1,0 +1,60 @@
+import type { ApprovalHandler } from "./engine.js";
+import type { SafetyMode } from "./safety.js";
+
+/**
+ * Who answers the policy's `ask` verdicts.
+ *
+ * `interactive` is the default and the only one that involves a person: the CLI
+ * asks on the terminal, and a headless run has nobody to ask — that is exactly why
+ * `permission denied: approval required but no approver is available` used to be a
+ * dead end for threads, crews and automations.
+ */
+export type ApprovalPolicy = "interactive" | "auto-read" | "auto";
+
+export type ApprovalPolicySource = "cli" | "env" | "config" | "default";
+
+export const APPROVAL_POLICIES: readonly ApprovalPolicy[] = ["interactive", "auto-read", "auto"];
+
+export function isApprovalPolicy(value: unknown): value is ApprovalPolicy {
+  return typeof value === "string" && (APPROVAL_POLICIES as readonly string[]).includes(value);
+}
+
+export function parseApprovalPolicy(value: string): ApprovalPolicy {
+  const normalized = value.trim().toLowerCase();
+  if (isApprovalPolicy(normalized)) return normalized;
+  throw new Error(`invalid approval policy: ${value} (expected ${APPROVAL_POLICIES.join("|")})`);
+}
+
+/** A tool that can only observe: no writes, no process execution. */
+export function isReadOnlyTool(tool: { risk: string; capabilities?: readonly string[] }): boolean {
+  if (tool.risk !== "low") return false;
+  const capabilities = tool.capabilities ?? [];
+  return !capabilities.includes("fs.write") && !capabilities.includes("process.exec");
+}
+
+/**
+ * The automatic approver, or `undefined` when a person has to answer.
+ *
+ * Deny verdicts never reach this function — the engine only calls the handler for
+ * `ask` — so `auto` cannot unlock a denied rule, a protected path, or an escaped
+ * workspace. What it can still refuse is a high-risk tool in a mode that has not
+ * claimed the risk away.
+ */
+export function autoApprover(policy: ApprovalPolicy, safetyMode: SafetyMode): ApprovalHandler | undefined {
+  if (policy === "interactive") return undefined;
+  return (request, verdict) => {
+    if (verdict.decision !== "ask") return false;
+    if (isReadOnlyTool(request.tool)) return true;
+    if (policy === "auto-read") return false;
+    if (request.tool.risk === "high" && safetyMode !== "permissive" && safetyMode !== "off") return false;
+    return true;
+  };
+}
+
+/** What to tell whoever hit an ask with nobody to answer it. */
+export const NO_APPROVER_HINT =
+  'no approver is available in this run; use --approval auto-read to approve read-only tools, --approval auto to approve every tool, or --yes';
+
+export function noApproverReason(hint: string = NO_APPROVER_HINT): string {
+  return `approval required but no approver is available — ${hint}`;
+}

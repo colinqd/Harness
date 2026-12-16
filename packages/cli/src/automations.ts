@@ -83,7 +83,10 @@ export async function runAutoCommand(argv: string[]): Promise<number> {
   // one /models probe per process (cached), never per automation.
   const manager = new Scheduler({
     store,
-    runtime: new ThreadRuntime({ workspaceRoot: baseConfig.workspace }),
+    runtime: new ThreadRuntime({
+      workspaceRoot: baseConfig.workspace,
+      approvalPolicy: baseConfig.approvalPolicy,
+    }),
     config: baseConfig,
   });
   const schedulerFor = async (): Promise<Scheduler> => {
@@ -284,7 +287,10 @@ function cliEntry(): string {
 function createScheduler(config: HarnessConfig, store: AutomationStore, provider: Provider): Scheduler {
   return new Scheduler({
     store,
-    runtime: new ThreadRuntime({ workspaceRoot: config.workspace }),
+    runtime: new ThreadRuntime({
+      workspaceRoot: config.workspace,
+      approvalPolicy: config.approvalPolicy,
+    }),
     config,
     provider,
   });

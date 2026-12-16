@@ -165,11 +165,22 @@ interface AuthorizeResult {
 - `/safety [mode]` 切换四档安全模式；切换写 `safety_mode_changed` 审计事件，并重建当前 agent 的策略。
 - Ctrl+C 在审批中会中断整个 turn（AbortSignal），不是“拒绝后继续”。
 
-### headless
+### headless 与非交互运行：`approvalPolicy`
 
-- 默认：ask → 拒绝，tool_result 写 `approval required but no approver is available`。
-- `--yes`：所有 ask 自动批准，但硬 deny 与 `strict` 的 deny 仍然拒绝。
-- `--safety <mode>` 选档；非交互使用 `off` 必须加 `--yes-off`。规则文件与更细的命令前缀记忆在 M1。
+headless、线程、crew、自动化都没有「终端前的人」，所以 ask 级调用必须由策略自己回答，否则模型会撞上一堵它猜不透的墙。三档：
+
+| 策略 | 谁会批准 | 适用 |
+| --- | --- | --- |
+| `interactive`（默认） | 终端上的人 | REPL、`--headless` 里有人看着的场合 |
+| `auto-read` | 只读工具（`risk === "low"` 且 capabilities 不含 `fs.write` / `process.exec`） | 自动化里「看」的部分 |
+| `auto` | 除 high-risk 之外的一切（high-risk 仅在 `permissive`/`off` 下放行） | 无人值守的完整运行 |
+
+- **优先级**：`--approval <policy>` > `HARNESS_APPROVAL`（只认这三个词；`ask`/`allow`/`deny` 仍是旧的四档映射）> `.harness/config.json` 的 `approvalPolicy` > 默认 `interactive`。生效来源记在 `config.approvalPolicySource`。
+- **反例必须守住**：approver 只在 `ask` verdict 上被调用，`deny` 根本不经过它——所以 `auto` 绕不过凭证路径、越界路径、bash guard，也绕不过 `off` 档仍保留的安全配置/审计日志；`risk === "high"` 在 `standard`/`strict` 下即使 `auto` 也不批。
+- **不许静默**：线程的 `thread` 起始事件带 `approvalPolicy` 字段，子线程继承父线程（未指定时用运行时的策略）。看板/时间线读的是同一份日志，所以「这次是谁批的」可查。
+- **`--yes` 保留**：等价于 `auto`，仍然不能突破 deny。
+- **错误文案**：`interactive` 下没人可问时，reason 是 `approval required but no approver is available — no approver is available in this run; use --approval auto-read to approve read-only tools, --approval auto to approve every tool, or --yes`，直接给出可执行的下一步。
+- `--safety <mode>` 仍决定「什么会被问」；`approvalPolicy` 只决定「谁来答」。非交互使用 `off` 必须加 `--yes-off`。规则文件与更细的命令前缀记忆在 M1。
 
 ### 程序化
 

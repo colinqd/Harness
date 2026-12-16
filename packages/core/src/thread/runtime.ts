@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { HarnessError } from "../errors.js";
+import type { ApprovalPolicy } from "../permissions/approval.js";
 import type { ThreadWorkspaceKind } from "./events.js";
 import { captureWorkspaceSnapshot, type WorkspaceSnapshotInfo } from "./snapshot.js";
 import { loadPricing } from "../pricing.js";
@@ -32,6 +33,7 @@ export interface CreateThreadInput {
   parentId?: string;
   workspace?: string;
   workspaceKind?: ThreadWorkspaceKind;
+  approvalPolicy?: ApprovalPolicy;
   model?: string;
   runner?: ThreadRunner;
   id?: string;
@@ -53,6 +55,8 @@ export interface ThreadStatusView extends ThreadInfo {
 
 export interface ThreadRuntimeOptions {
   workspaceRoot: string;
+  /** Who answers ask-level tool calls; children inherit it and the thread log records it. */
+  approvalPolicy?: ApprovalPolicy;
   threadRoot?: string;
   maxConcurrent?: number;
   now?: () => Date;
@@ -116,6 +120,7 @@ export class ThreadRuntime {
   private readonly workspaceRoot: string;
   private readonly now: () => Date;
   private readonly repoRoot?: string;
+  private readonly approvalPolicy: ApprovalPolicy;
   private maxConcurrent: number;
   private readonly queue: ThreadJob[] = [];
   private readonly active = new Map<string, ActiveRun>();
@@ -125,6 +130,7 @@ export class ThreadRuntime {
     this.threadRoot = resolve(options.threadRoot ?? join(this.workspaceRoot, ".harness", "threads"));
     this.store = new ThreadStore(this.threadRoot, { pricing: loadPricing(this.workspaceRoot) });
     this.maxConcurrent = normalizeConcurrency(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT);
+    this.approvalPolicy = options.approvalPolicy ?? "interactive";
     this.now = options.now ?? (() => new Date());
     const detected = options.repoRoot === undefined ? detectRepoRoot(this.workspaceRoot) : options.repoRoot;
     if (detected) this.repoRoot = detected;
@@ -174,6 +180,7 @@ export class ThreadRuntime {
       workspace: workspace.path,
       workspaceKind: workspace.kind,
       model: input.model ?? parent?.model ?? "mock-1",
+      approvalPolicy: input.approvalPolicy ?? parentApprovalPolicy(parent) ?? this.approvalPolicy,
     });
     if (workspace.reason) {
       thread.append({ type: "workspace_fallback", path: workspace.path, reason: workspace.reason });
@@ -597,6 +604,11 @@ export class ThreadRuntime {
       throw new HarnessError(`thread is archived: ${thread.id}`, "thread_archived");
     }
   }
+}
+
+function parentApprovalPolicy(parent: Thread | undefined): ApprovalPolicy | undefined {
+  const header = parent?.events.find((event) => event.type === "thread");
+  return header?.type === "thread" ? header.approvalPolicy : undefined;
 }
 
 function normalizeConcurrency(value: number): number {
