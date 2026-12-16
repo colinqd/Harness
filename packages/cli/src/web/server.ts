@@ -8,7 +8,7 @@ import {
   type WebActionKind,
 } from "./actions.js";
 import { readAutomations, readMemory, readOverview, readThreadDetail, readThreads } from "./board.js";
-import { renderNotFoundPage, renderOverviewPage, renderThreadPage } from "./html.js";
+import { renderApp, renderNotFoundPage } from "./html.js";
 
 export interface BoardServerOptions {
   workspace: string;
@@ -125,12 +125,27 @@ async function handle(request: IncomingMessage, response: ServerResponse, contex
   }
 
   if (path === "/") {
-    sendHtml(response, 200, renderOverviewPage(readOverview(context.workspace), { ...context, writable: context.writeToken !== undefined }));
+    const overview = readOverview(context.workspace);
+    const requested = url.searchParams.get("thread") ?? overview.threads[0]?.id;
+    const selected = requested ? readThreadDetail(context.workspace, requested) : undefined;
+    sendHtml(
+      response,
+      200,
+      renderApp({ overview, ...(selected ? { selected } : {}) }, { ...context, writable: context.writeToken !== undefined }),
+    );
     return;
   }
 
   if (path === "/api/threads") {
-    const body = { threads: readThreads(context.workspace), generatedAt: new Date().toISOString() };
+    const overview = readOverview(context.workspace);
+    const body = {
+      threads: overview.threads,
+      needsYou: overview.needsYou,
+      daemon: overview.daemon,
+      workspace: overview.workspace,
+      total: overview.total.text,
+      generatedAt: new Date().toISOString(),
+    };
     sendJson(response, 200, context.writeToken === undefined ? body : { ...body, writable: true });
     return;
   }
@@ -168,7 +183,11 @@ async function handle(request: IncomingMessage, response: ServerResponse, contex
       sendHtml(response, 404, renderNotFoundPage(path));
       return;
     }
-    sendHtml(response, 200, renderThreadPage(detail, { ...context, writable: context.writeToken !== undefined }));
+    sendHtml(
+      response,
+      200,
+      renderApp({ overview: readOverview(context.workspace), selected: detail }, { ...context, writable: context.writeToken !== undefined }),
+    );
     return;
   }
 

@@ -30,6 +30,8 @@
 | `harness memory list --json` | `{"entries":[MemoryEntry…],"path":"…/.harness/memory/entries.jsonl"}` |
 | `harness auto list --json` | `{"automations":[{"id","prompt","enabled","spec","nextRunAt","lastRunAt?","lastRunCostText?","runningSince?"}…]}` |
 | `harness models --json` | `{"gateway":"https://…/v1","models":[{"id","price":"$0.6/1M in · $2.4/1M out"｜null}…],"count":2,"warning"?:"…"}` |
+| `harness desktop [--port] [--allow-write] [--no-open]` | 起同一个服务；默认用 `msedge`/`chrome --app=<url> --window-size=1280,860` 开窗，找不到就退回默认浏览器并打印 URL；Ctrl+C 关闭服务，退出码 0 |
+| `harness desktop shortcut [--name] [--yes] [--force]` | 默认只打印 `.cmd`/`.lnk` 路径与内容，`--yes` 才落盘；已存在且没有 `--force` → 不覆盖并提示 |
 | `harness web --allow-write` | 启动时打印带 `?token=` 的 URL；写接口 `POST /api/threads/<id>/{cancel,message,decision}` 需要 `X-Harness-Token`；缺令牌/错令牌/外来 Origin → 403，默认只读 → 403 |
 | `harness init` | 无 `--json`：输出是人读的写入清单与 next 步骤；非交互且没有 `--yes` 时退出码 1（列出计划、不写文件） |
 | `harness plugins list --json` | `{"plugins":[{"name","path","status","toolCount","tools","error?","code?"}…]}` |

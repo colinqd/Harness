@@ -18,7 +18,8 @@
       "@harness/cli/plugins": ["./packages/cli/src/plugins.ts"],
       "@harness/cli/init": ["./packages/cli/src/init.ts"],
       "@harness/cli/web/server": ["./packages/cli/src/web/server.ts"],
-      "@harness/cli/web/actions": ["./packages/cli/src/web/actions.ts"]
+      "@harness/cli/web/actions": ["./packages/cli/src/web/actions.ts"],
+      "@harness/cli/desktop": ["./packages/cli/src/desktop.ts"]
     }
   },
   "include": ["tests/**/*.ts", "scripts/**/*.ts", "packages/*/src/**/*.ts", "vitest.config.ts"]

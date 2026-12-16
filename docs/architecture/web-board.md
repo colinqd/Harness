@@ -34,6 +34,34 @@ token        printed once above; the page keeps it in memory and never renders i
 stop         Ctrl+C
 ```
 
+## 0. 界面结构（V1 设计走查后）
+
+单页应用，三块：
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ harness │ repo <路径> │ model │ cost │ daemon │ 模式 │ live     │
+├────────────────────┬─────────────────────────────────────────┤
+│ 搜索 + 线程数       │ 线程标题 / id / 状态 / 成本               │
+│ working   (n)      ├─────────────────────────────────────────┤
+│ needs-you (n)      │ ask 卡片（选项 + ★ recommended）          │
+│ waiting   (n)      │ 过滤下拉 + 事件计数                       │
+│ idle      (n)      │ 时间线：类型徽章/时间/工具名+耗时+成败     │
+│ failed    (n)      │   长输出默认折叠（前 5 行 + 展开全文）      │
+├────────────────────┴─────────────────────────────────────────┤
+│ 取消线程 │ 给线程发消息 │ 发送 │ 操作结果                       │
+└──────────────────────────────────────────────────────────────┘
+```
+
+- 侧栏按 `working / needs-you / waiting / idle / failed` 分组；`needs-you` = 有未决 ask 的线程（`/api/threads` 的 `needsYou` 映射）。
+- 顶部状态条：仓库路径、当前模型、成本合计、daemon 是否在跑、只读/可写、轮询状态。
+- 视觉：默认深色，`prefers-color-scheme: light` 自动切浅色；设计变量 `--bg/--surface/--surface-2/--border/--text/--muted/--accent/--ok/--warn/--err/--info/--hook`；字体 `Segoe UI → Microsoft YaHei → PingFang SC → system-ui`，工具参数用等宽。
+- 窄窗口（`max-width: 900px`）折叠成单列，侧栏变横向区块、输入框吸底。
+- 三态：加载中（`loading`）、空（没有线程/没有事件/没有匹配）、错误（接口失败、线程 404）都有文案。
+- 键盘：`j`/`k` 切换线程、`/` 聚焦搜索、`Esc` 离开输入框/关面板、`r` 刷新、`?` 快捷键面板。
+- 可访问性：`:focus-visible` 描边、按钮带 `aria-label`、线程项 `aria-current`、状态不只靠颜色（配 ◐ ! ◔ ● ✕ 与文字）。
+- 自动滚到底部；用户往上滚超过 40px 后暂停，滚回底部恢复。
+
 ## 1. 读接口与页面
 
 | 路由 | 内容 |

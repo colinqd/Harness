@@ -30,6 +30,7 @@
 | 插件 | `tests/plugins.test.ts` | 工具注册与 schema 校验、非法 schema 跳过、重名拒绝、high 默认 ask、allow/deny 前缀、异常与超时结构化 |
 | Doctor | `tests/doctor.test.ts` | 全 ok 退出 0、缺 key 是 warn、worktree 失败 fail+建议、`--json` 字段 |
 | CLI 契约 | `tests/cli-json-exit.test.ts` | 五类 `--json` 字段、0/1/2/3 退出码、无 stack、环境错误提示 |
+| 桌面外壳 | `tests/desktop.test.ts` | `--no-open` 只起服务、开窗命令与窗口尺寸、找不到浏览器回落默认、shortcut 默认只打印、`--yes` 写 .cmd + 调 PowerShell 建 .lnk、不覆盖 |
 | Web 控制台（写） | `tests/web-write.test.ts` | 默认只读 403 不写事件、令牌缺失/错误 403、cancel/message/decision 落现有事件并唤醒、外来 Origin 拒绝、令牌不进 HTML、`web-actions.jsonl` 审计 |
 | Web 看板 | `tests/web.test.ts` | 列表/单线程接口字段、事件顺序、写入 405、HTML 转义、端口占用、空工作区 |
 | 线程工作区 | `tests/thread-workspace.test.ts` | 仓库内默认 worktree 与新分支、crew 同样、非仓库退化+提示、`--workspace` 覆盖、`thread rm` 清理 |

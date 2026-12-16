@@ -26,6 +26,7 @@ import { runMcpCommand } from "./mcp.js";
 import { runSkillsCommand } from "./skills.js";
 import { runPluginsCommand } from "./plugins.js";
 import { runInitCommand } from "./init.js";
+import { runDesktopCommand } from "./desktop.js";
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   if (argv[0] === "init") {
@@ -50,6 +51,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
   if (argv[0] === "web") {
     return await runWebCommand(argv.slice(1));
+  }
+
+  if (argv[0] === "desktop") {
+    return await runDesktopCommand(argv.slice(1));
   }
 
   if (argv[0] === "models") {

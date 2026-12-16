@@ -41,9 +41,17 @@ export interface TimelineEntry {
   source: "thread" | "session";
   group: EventGroup;
   summary: string;
+  /** Tool name for `tool_result` events. */
+  tool?: string;
+  /** Whether the tool call succeeded; absent for non-tool events. */
+  ok?: boolean;
+  /** Tool duration when the log recorded one. */
+  ms?: number;
+  /** Untruncated text for long output; the page collapses it behind a summary line. */
+  detail?: string;
 }
 
-export type EventGroup = "user" | "assistant" | "tool" | "permission" | "error" | "gate" | "automation" | "meta";
+export type EventGroup = "user" | "assistant" | "tool" | "permission" | "hook" | "error" | "gate" | "automation" | "meta";
 
 export interface ActivityEntry {
   at: string;
@@ -64,7 +72,11 @@ export interface AutomationRow {
 }
 
 export interface BoardOverview {
+  workspace: string;
   threads: ThreadRow[];
+  /** Thread id -> number of open asks; the sidebar calls these "needs-you". */
+  needsYou: Record<string, number>;
+  daemon: { running: boolean; lock: string };
   total: { cost: CostInfo; text: string };
   automations: AutomationRow[];
   memory: MemoryEntry[];
@@ -81,6 +93,26 @@ export interface ThreadDetail {
 const SUMMARY_LIMIT = 240;
 
 export { threadRoot, sessionRoot } from "./paths.js";
+
+/** Open asks per thread: `ask` events the log never settled with `ask_resolved`. */
+export function readNeedsYou(workspace: string, threads: ThreadRow[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const thread of threads) {
+    let open = 0;
+    for (const event of readThreadEvents(join(threadRoot(workspace), thread.id, "events.jsonl"))) {
+      if (event.type === "ask") open += 1;
+      else if (event.type === "ask_resolved") open = Math.max(0, open - 1);
+    }
+    if (open > 0) counts[thread.id] = open;
+  }
+  return counts;
+}
+
+/** The automation daemon writes a lock file while it holds the run loop. */
+export function readDaemon(workspace: string): { running: boolean; lock: string } {
+  const lock = join(workspace, ".harness", "automations.lock");
+  return { running: existsSync(lock), lock };
+}
 
 export function readThreads(workspace: string): ThreadRow[] {
   const infos = new ThreadStore(threadRoot(workspace)).list();
@@ -105,7 +137,10 @@ export function readOverview(workspace: string): BoardOverview {
     { tokens: 0, tokensByKind: { input: 0, output: 0, cached: 0 }, dollars: 0 },
   );
   return {
+    workspace,
     threads,
+    needsYou: readNeedsYou(workspace, threads),
+    daemon: readDaemon(workspace),
     total: { cost: totalCost, text: formatCost(totalCost) },
     automations: readAutomations(workspace),
     memory: readMemory(workspace),
@@ -234,14 +269,24 @@ function fromThreadEvent(event: ThreadEvent): TimelineEntry {
 }
 
 function fromSessionEvent(event: SessionEvent): TimelineEntry {
-  return {
+  const text = sessionSummary(event);
+  const entry: TimelineEntry = {
     seq: event.seq,
     at: event.at,
     type: event.type,
     source: "session",
     group: groupOfSession(event),
-    summary: summaryOf(sessionSummary(event)),
+    summary: summaryOf(text),
   };
+  if (event.type === "tool_result") {
+    entry.tool = event.name;
+    entry.ok = event.ok;
+    if (typeof event.durationMs === "number") entry.ms = event.durationMs;
+    entry.detail = event.content;
+  } else if (text.length > SUMMARY_LIMIT) {
+    entry.detail = text;
+  }
+  return entry;
 }
 
 function toActivity(entry: TimelineEntry): ActivityEntry {
@@ -250,6 +295,7 @@ function toActivity(entry: TimelineEntry): ActivityEntry {
 
 function readThreadEvents(path: string): ThreadEvent[] {
   const events: ThreadEvent[] = [];
+  if (!existsSync(path)) return events;
   for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
     if (line.trim() === "") continue;
     const event = parseThreadLine(line);
@@ -379,6 +425,8 @@ const SESSION_GROUPS: Partial<Record<SessionEvent["type"], EventGroup>> = {
   error: "error",
   gate_approved: "gate",
   gate_merged: "gate",
+  hook_denied: "hook",
+  hook_event: "hook",
 };
 
 function groupOfSession(event: SessionEvent): EventGroup {
