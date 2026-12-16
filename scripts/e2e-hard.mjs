@@ -13,15 +13,26 @@
  *
  * Flow: a green baseline repo → a crew thread whose done_criteria name one file
  * each → the subagent adds src/format.js, wires it into src/index.js and covers
- * it with tests/format.test.js → assert exactly three files changed, the suite is
+ * it with tests/format.test.js → assert those three files changed, the suite is
  * green, the run log shows a read, a file change (write or edit) and a bash call,
  * and context compaction is reported as it actually happened → gate approve +
  * fast-forward → post-merge green.
+ *
+ * Extra files are judged by where they are: a scratch test the agent left under
+ * tests/ is a warning (and printed as one), while a new file under src/ fails the
+ * run — production code must not appear unasked. Anything outside src/ and tests/
+ * is ignored.
+ *
+ * A failure prints every refused call with its full command and the config entry
+ * that would allow it, and writes <temp>/refusals.txt with one full command per
+ * line, so the next run can be fixed without reading the session logs.
  *
  * `HARNESS_E2E_HARD_SCENARIO=write-only` scripts a different mock run: it creates
  * every file with `write` (no `edit`) and fails one bash call first, which is the
  * shape a real model actually produced. It exists so the write-or-edit rule and
  * the failure rendering stay tested without a key.
+ * `HARNESS_E2E_HARD_SCENARIO=extra-test-file` leaves a scratch test under tests/:
+ * that is the shape a --real run produced, and it must pass with a warning.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -44,6 +55,10 @@ const fail = (message) => {
 };
 /** Tool results of the crew workspace, filled in during the run so the catch block can report them. */
 let runLog = [];
+/** Refused calls (full command + reason + advice), kept for the failure summary and refusals.txt. */
+let refusals = [];
+/** Set once @harness/core is loaded from dist: the refusal advice needs the same prefix rule. */
+let suggestPrefix = () => undefined;
 
 const gitConfig = join(dir, "gitconfig");
 writeFileSync(
@@ -113,7 +128,9 @@ try {
     createSafetyPolicy,
     formatCost,
     loadPricing,
+    suggestCommandPrefix,
   } = await import("@harness/core");
+  suggestPrefix = suggestCommandPrefix;
 
   // 1. a green baseline: the refactor must not need a failing test to start ---
   mkdirSync(join(dir, "src"), { recursive: true });
@@ -180,8 +197,9 @@ try {
   // standard safety, nobody at the terminal: delegation and file changes are
   // allowed because a person listed them in allowedTools, and the shell call is
   // allowed because `npm test` is in allowedCommands. This is the real shape of an
-  // unattended run, not a permissive shortcut.
-  const allowedCommands = ["npm test", "node --test"];
+  // unattended run, not a permissive shortcut. The three entries are test runners,
+  // which run the project's own tests; a bare `node` is not here on purpose.
+  const allowedCommands = ["npm test", "node --test", "npx vitest run"];
   const allowedTools = ["spawn_subagent", "write", "edit"];
   const config = {
     ...setup.config,
@@ -228,7 +246,7 @@ try {
           name: event.name,
           ok: event.ok,
           // A failed call is only diagnosable with its reason next to it.
-          ...(event.ok ? {} : { detail: failureDetail(event.name, event.content) }),
+          ...(event.ok ? {} : { detail: failureDetail(event.name, event.content), fullDetail: failureDetail(event.name, event.content, Infinity) }),
         });
       }
       if (event.type === "subagent_spawned" || event.type === "subagent_report") spawns += 1;
@@ -264,13 +282,12 @@ try {
   say(
     `[3/9] run log: ${toolNames.join(" → ")}${spawns > 0 ? ` · ${spawns} subagent event(s)` : ""}\n` +
       `      file changes: write ×${writes} · edit ×${edits}${edits === 0 ? " (created files with write, not edit)" : ""} · inspection: read ×${count("read")} · bash ×${count("bash")}\n` +
-      `      approvals: whitelist grants ${granted.length} (${granted.map((record) => `${record.tool} by ${record.allowedBy}`).join(", ") || "none"}) · refused ${refused.length}` +
-      (refused.length > 0 ? ` → ${refused.map((record) => record.reason).join("; ")}` : ""),
+      `      approvals: whitelist grants ${granted.length} (${granted.map((record) => `${record.tool} by ${record.allowedBy}`).join(", ") || "none"}) · refused ${refused.length}`,
   );
-  // A refused call has to explain itself: the engine's reason now names the config
-  // entry that would allow it, so a failure never reads as a mystery.
-  const refusals = runLog.filter((call) => !call.ok && /approval|allowedTools|allowedCommands/.test(call.detail ?? ""));
-  // callId → call input, so a refusal can print what the model actually tried to run.
+  // A refused call has to explain itself, twice over: what the model tried to run
+  // (the full command, never truncated) and which config entry would allow it. The
+  // reason alone left a reader unable to decide what to add.
+  // callId → call input, so a refusal can print what the model actually asked for.
   const callInputs = new Map();
   for (const info of allSessions) {
     for (const event of sessions.resume(info.id).events) {
@@ -280,14 +297,13 @@ try {
       }
     }
   }
-  const describeCall = (call) => {
-    const meta = callInputs.get(call.callId);
-    const command = meta && typeof meta.input === "object" && meta.input !== null ? meta.input.command : undefined;
-    return typeof command === "string" ? `${call.name} ${JSON.stringify(command)}` : call.name;
-  };
-  for (const refusal of refusals) say(`      refused: ${describeCall(refusal)} → ${refusal.detail}`);
+  refusals = runLog
+    .filter((call) => !call.ok && /approval|allowedTools|allowedCommands/.test(call.fullDetail ?? ""))
+    .map((call) => describeRefusal(call, callInputs));
+  const refusalLines = refusals.map((refusal) => refusal.line);
+  for (const line of refusalLines) say(`      refused: ${line}`);
   if (spawns < 2) {
-    const detail = `subagent events: ${spawns}; refusals: ${refusals.map((call) => `${describeCall(call)} → ${call.detail}`).join("; ") || "none recorded"}`;
+    const detail = `subagent events: ${spawns}; refusals: ${refusalLines.join("; ") || "none recorded"}`;
     if (requireDelegation) fail(`the crew never completed a subagent spawn (${detail})`);
     say(`      --no-delegate: the crew did the work itself instead of delegating (${detail})`);
   } else {
@@ -298,7 +314,10 @@ try {
   }
   if (crewRun.failed) fail(`the crew reported failure: ${crewRun.report.conclusion}`);
 
-  // 5. exactly three files changed, each one named by a done_criterion --------
+  // 5. the three required files changed; extra files are judged by where they are
+  // A model that does the work well often leaves a scratch test behind. That is
+  // litter, not a wrong answer: a file under tests/ gets a warning and the run
+  // continues, while production code under src/ must not appear unasked.
   // Raw porcelain: the shared `git` helper trims, and trimming eats the leading
   // space of ` M path`, which then parses as a path missing its first two chars.
   const status = execFileSync("git", ["status", "--porcelain"], {
@@ -311,8 +330,18 @@ try {
     .map((line) => ({ code: line.slice(0, 2).trim(), path: line.slice(3).trim() }));
   const changed = status.map((entry) => entry.path).sort();
   const expected = ["src/format.js", "src/index.js", "tests/format.test.js"];
-  if (changed.join(",") !== expected.join(",")) {
-    fail(`expected exactly [${expected.join(", ")}] to change, got [${changed.join(", ")}]`);
+  const missing = expected.filter((path) => !changed.includes(path));
+  if (missing.length > 0) {
+    fail(`required files did not change: [${missing.join(", ")}] (changed: [${changed.join(", ") || "nothing"}])`);
+  }
+  const extra = changed.filter((path) => !expected.includes(path));
+  const extraSource = extra.filter((path) => path.startsWith("src/"));
+  if (extraSource.length > 0) {
+    fail(`src/ gained files the task never asked for: [${extraSource.join(", ")}] (production code must not appear unasked)`);
+  }
+  const extraTests = extra.filter((path) => path.startsWith("tests/"));
+  if (extraTests.length > 0) {
+    say(`      warning: extra files: ${extraTests.map((path) => `${path} (left behind by the agent)`).join(", ")} — ignored, not a failure`);
   }
   const formatSource = readFileSync(join(thread.workspace, "src", "format.js"), "utf8");
   if (!/export function formatName/.test(formatSource)) fail("src/format.js does not export formatName");
@@ -320,7 +349,7 @@ try {
   if (!/from "\.\/format\.js"/.test(indexSource) || !/formatName\(/.test(indexSource)) {
     fail(`src/index.js does not use formatName from ./format.js:\n${indexSource}`);
   }
-  say(`[4/9] three files changed: ${changed.join(", ")}`);
+  say(`[4/9] required files changed: ${expected.join(", ")}`);
 
   // 6. compaction is reported, never assumed --------------------------------
   const compaction = [];
@@ -417,7 +446,7 @@ try {
       ...config,
       workspace: approvalDir,
       safety: { mode: "standard", source: "cli" },
-      allowedCommands: ["npm test", "node --test"],
+      allowedCommands: ["npm test", "node --test", "npx vitest run"],
     };
     const approvalRuntime = new ThreadRuntime({ workspaceRoot: approvalDir, approvalPolicy: "auto" });
     const approvalCrew = new CrewRuntime({
@@ -459,7 +488,16 @@ try {
   const failed = runLog.filter((call) => !call.ok);
   if (failed.length > 0) {
     process.stderr.write("\nfailed tool calls:\n");
-    for (const call of failed) process.stderr.write(`  ${call.name} (${call.session.slice(-8)}): ${call.detail}\n`);
+    for (const call of failed) process.stderr.write(`  ${call.name} (${call.session.slice(-8)}): ${call.fullDetail ?? call.detail}\n`);
+  }
+  // Repeat the refusals here: on a failure the reason is usually downstream of a
+  // refused command, and a summary that leaves it out sends the reader hunting.
+  if (refusals.length > 0) {
+    process.stderr.write("\nrefused calls:\n");
+    for (const refusal of refusals) process.stderr.write(`  ${refusal.line}\n`);
+    const refusalFile = join(dir, "refusals.txt");
+    writeFileSync(refusalFile, refusals.map((refusal) => refusal.fileLine).join("\n") + "\n");
+    process.stderr.write(`refusals (one full command per line): ${refusalFile}\n`);
   }
   process.stderr.write(`\ne2e hard failed: ${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;
@@ -482,7 +520,7 @@ function firstLine(text, limit = 80) {
  * N` and then stdout/stderr sections; the useful part is the line that names the
  * error, not the first line of trace noise.
  */
-function failureDetail(name, content) {
+function failureDetail(name, content, limit = 60) {
   // TAP output escapes backslashes, so the workspace path appears doubled there.
   const text = String(content ?? "")
     .split(dir.replaceAll("\\", "\\\\"))
@@ -495,11 +533,32 @@ function failureDetail(name, content) {
       .map((line) => line.trim().replace(/^#\s+/, ""))
       .filter((line) => line !== "" && !line.startsWith("---") && !/^exit code:/.test(line));
     const picked = lines.find((line) => /\b(error|not ok|failed|failure|cannot|找不到)\b/i.test(line)) ?? lines[0] ?? "(no output)";
-    return picked.length > 60 ? `${picked.slice(0, 60)}…` : picked;
+    return limit === Infinity || picked.length <= limit ? picked : `${picked.slice(0, limit)}…`;
   };
   if (name !== "bash") return reason();
   const code = /^exit code: (\S+)/.exec(text)?.[1];
   return code ? `exit ${code}: ${reason()}` : reason();
+}
+
+/**
+ * One refused call, rendered to be actionable: the whole command the model tried
+ * (never truncated — the prefix to write down is inside it) and what the run
+ * suggested adding. When the engine's reason carries no suggestion at all, the
+ * script computes the prefix itself instead of leaving the reader to guess.
+ */
+function describeRefusal(call, callInputs) {
+  const meta = callInputs.get(call.callId);
+  const input = meta && typeof meta.input === "object" && meta.input !== null ? meta.input : undefined;
+  const command = typeof input?.command === "string" ? input.command : undefined;
+  const reason = (call.fullDetail ?? call.detail ?? "(no reason recorded)").replace(/^(?:permission denied: )?(?:rejected: )?/, "");
+  const hasAdvice = /allowedCommands|allowedTools|permissive/.test(reason);
+  const prefix = command === undefined ? undefined : suggestPrefix(command);
+  const advice = hasAdvice || prefix === undefined ? "" : ` — if this should run unattended, add "${prefix}" to allowedCommands`;
+  const subject = command === undefined ? call.name : `${call.name} ${JSON.stringify(command)}`;
+  return {
+    line: `${subject} → ${reason}${advice}`,
+    fileLine: command === undefined ? `${call.name} # ${reason}${advice}` : `${command}  # ${reason}${advice}`,
+  };
 }
 
 /** Build the workspace packages so `@harness/core` resolves to current code, not a stale dist. */
@@ -536,7 +595,9 @@ function distIsStale() {
  * writes its conclusion. done_criteria per file is what the subagent is held to.
  */
 function scriptedPlan(name) {
-  return name === "write-only" ? scriptedWriteOnly() : scriptedRefactor();
+  if (name === "write-only") return scriptedWriteOnly();
+  if (name === "extra-test-file") return scriptedExtraTestFile();
+  return scriptedRefactor();
 }
 
 function scriptedRefactor() {
@@ -574,6 +635,35 @@ function scriptedRefactor() {
  * calls and no \`edit\`, with a failed bash on the way. It keeps the write-or-edit
  * rule and the "(failed: <first line>)" rendering tested without a key.
  */
+/**
+ * The other shape a --real run produced: the three files are right, but the agent
+ * left a scratch test behind. The run must still pass, with a warning naming it.
+ */
+function scriptedExtraTestFile() {
+  const scratch = [
+    'import { test } from "node:test";',
+    'import assert from "node:assert/strict";',
+    'import { formatName } from "../src/format.js";',
+    "",
+    'test("scratch check", () => {',
+    '  assert.equal(formatName("ADA"), "Ada");',
+    "});",
+    "",
+  ].join("\n");
+  const plan = scriptedRefactor();
+  // Inserted before the bash call so the suite still runs green with it present.
+  const bashAt = plan.findIndex((turn) => turn.message.content[0].id === "e2e-hard-bash");
+  plan.splice(bashAt, 0, {
+    message: {
+      role: "assistant",
+      content: [
+        { type: "tool_call", id: "e2e-hard-scratch", name: "write", input: { path: "tests/_tmp_check.test.js", content: scratch } },
+      ],
+    },
+  });
+  return plan;
+}
+
 function scriptedWriteOnly() {
   const { text, call, formatSource, formatTest } = scriptedPieces();
   const indexSource = [
@@ -587,9 +677,14 @@ function scriptedWriteOnly() {
   return [
     spawnCall(),
     call("e2e-hard-list", "list", { path: "." }),
-    // Node 22 rejects a directory for --test: this is the failure a model hits when
-    // it guesses the command instead of running the package's own test script.
+    // Node rejects a directory for --test: this is the failure a model hits when it
+    // guesses the command instead of running the package's own test script. The
+    // allowlisted `node --test` prefix lets it through to that failure, which is
+    // the point: the run shows the reason, not a permission verdict.
     call("e2e-hard-bash-dir", "bash", { command: "node --test tests/", timeout_ms: 120_000 }),
+    // ...and one command nobody allowlisted, so the refusal rendering is exercised
+    // too: the full command plus the entry that would allow it.
+    call("e2e-hard-bash-refused", "bash", { command: "npm run build", timeout_ms: 120_000 }),
     call("e2e-hard-read-words", "read", { path: "src/words.js" }),
     call("e2e-hard-read", "read", { path: "src/index.js" }),
     call("e2e-hard-write-format", "write", { path: "src/format.js", content: formatSource }),

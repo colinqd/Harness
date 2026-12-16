@@ -215,11 +215,14 @@ headless、线程、crew、自动化都没有「终端前的人」，所以 ask 
 - 命令里出现 `;`、`|`、`&`、`>`、`<`、`$()`、反引号（引号外）时**一律不算命中**，因为那已经不是清单里写的那条命令；条目自身写了这些字符也会被忽略。
 - 命中后在**除 `interactive` 之外**的所有策略下自动批准（人在场就让人决定），并在审计里记 `allowedBy: allowedCommands[n]`。
 - **deny 规则优先**：approver 只在 `ask` verdict 上被调用，凭证路径、越界、bash guard、`off` 档保留的四条脊柱根本不会走到这里；被 deny 的命令即使前缀命中也不会批。
-- 一条命令被拒时，审计记录里 `allowed: false` + `reason`（例如 `rejected: command execution requires approval under standard`），`harness web` 的时间线与 `scripts/e2e-hard.mjs` 的 `[approvals]` 阶段都会把它打出来，而不是含糊失败。
+- 一条命令被拒时，审计记录里 `allowed: false` + `reason`，`harness web` 的时间线与 `scripts/e2e-hard.mjs` 的 `[approvals]` 阶段都会把它打出来，而不是含糊失败。
+- **拒绝文案要给出能直接抄的那一条**：原本只写「add the command prefix to allowedCommands」，读的人还得自己猜前缀是什么。现在按同一条只读规则推算最紧的前缀并写进原因，例如 `rejected: command execution requires approval under standard; not allowlisted — add "node --test" to allowedCommands to run it unattended`。推前缀时**不会把唯一参数一起删掉**：`node --test tests/` 建议的是 `node --test`，不是裸 `node`（裸 `node` 等于放行仓库里任何脚本）。命令本身拼了 `; | && $( )` 时不给前缀建议——那种条目匹配器会直接忽略，指路指到死胡同比不指更糟。
 
 为什么不用 pattern：`.harness` 里的策略要能被人一眼读出「这台机器允许跑什么」。`npm *` 这样的写法在 `npm publish` 面前和有求必应的 `auto` 没有区别。
 
-`scripts/e2e-hard.mjs` 有一个专门的 `[approvals]` 阶段跑这条路径：`standard` 安全档 + `auto-read` 策略 + `allowedCommands: ["npm test"]`，断言 `npm test` 的审计记录带 `allowedBy: allowedCommands[0]`、而 `npm run build` 被拒并带原因。
+`harness init` 生成的模板默认写入三个**测试运行器**：`["npm test", "node --test", "npx vitest run"]`。它们跑的是项目自己的测试，是模型最常跑、也最容易被误解成「随便执行命令」的三条。模板**没有**写裸 `node`——那等于放行任意脚本——也没有写 `npm install`（会联网改依赖）。
+
+`scripts/e2e-hard.mjs` 有一个专门的 `[approvals]` 阶段跑这条路径：`standard` 安全档 + `auto-read` 策略 + `allowedCommands: ["npm test", "node --test", "npx vitest run"]`，断言 `npm test` 的审计记录带 `allowedBy: allowedCommands[0]`、而 `npm run build` 被拒并带原因与建议。
 
 #### `allowedTools`：把工具本身显式授权
 

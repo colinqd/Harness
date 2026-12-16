@@ -49,6 +49,36 @@ export function splitCommandWords(command: string): string[] {
   return words;
 }
 
+/**
+ * The tightest prefix worth writing down for a command nobody allowlisted yet:
+ * the program plus its leading words, minus a trailing path or flag argument.
+ *
+ * `node --test tests/` → `node --test`, `npm test -- --watch` → `npm test`,
+ * `npm run build` → `npm run build`. A refusal quotes this, because "add the
+ * command prefix to allowedCommands" left the reader to guess which prefix.
+ *
+ * `undefined` when the command composes shell syntax: no allowlist entry can
+ * cover it, so pointing at the file would be advice that cannot work.
+ */
+export function suggestCommandPrefix(command: string): string | undefined {
+  const text = command.trim();
+  if (text === "") return undefined;
+  if (SHELL_COMPOSITION.test(stripQuoted(text))) return undefined;
+  const words = splitCommandWords(text);
+  if (words.length === 0) return undefined;
+  let end = words.length;
+  while (end > 2) {
+    const last = words[end - 1]!;
+    const pathLike = /[/\\]/.test(last) || /\.(?:[cm]?[jt]sx?|json|snap)$/i.test(last);
+    // Trailing paths and flags narrow the entry; the first argument is kept even
+    // when it looks like a flag, because "node --test" must never shrink to a bare
+    // "node" — that would allow every script in the repository.
+    if (!pathLike && !last.startsWith("-")) break;
+    end -= 1;
+  }
+  return words.slice(0, end).join(" ");
+}
+
 /** `undefined` when nothing matches; the first matching entry wins. */
 export function matchAllowedCommand(command: string, allowed: readonly string[] | undefined): AllowedCommandMatch | undefined {
   if (!allowed || allowed.length === 0) return undefined;

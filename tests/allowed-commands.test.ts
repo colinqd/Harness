@@ -6,6 +6,7 @@ import {
   loadConfig,
   createSafetyPolicy,
   matchAllowedCommand,
+  suggestCommandPrefix,
   type ApprovalPolicy,
   type AuditRecord,
   type SafetyMode,
@@ -98,6 +99,35 @@ describe("allowedCommands", () => {
     const result = await runCommand("npm test", { policy: "interactive" });
     expect(result.allowed).toBe(false);
     expect(result.audit?.reason).toContain("no approver is available");
+  });
+
+  it("names the exact entry a refusal would need, not just the file", async () => {
+    // The number a reader needs is the prefix, and guessing it costs a round trip.
+    const tests = await runCommand("node --test tests/", { allowed: ["npm test"] });
+    expect(tests.allowed).toBe(false);
+    expect(tests.audit?.reason).toContain('add "node --test" to allowedCommands');
+
+    const install = await runCommand("npm install left-pad", { allowed: ["npm test"] });
+    expect(install.audit?.reason).toContain('add "npm install left-pad" to allowedCommands');
+
+    // A composed command cannot be allowlisted at all, so the hint must not point
+    // at an entry that the matcher would reject.
+    const composed = await runCommand("npm test | tee out.log", { allowed: ["npm test"] });
+    expect(composed.audit?.reason).not.toContain('add "npm test" to allowedCommands');
+    expect(composed.audit?.reason).toContain("compose shell syntax");
+  });
+
+  it("suggests a prefix that is the tightest one worth writing down", () => {
+    expect(suggestCommandPrefix("node --test tests/")).toBe("node --test");
+    expect(suggestCommandPrefix("npm test -- --watch")).toBe("npm test");
+    expect(suggestCommandPrefix("npx vitest run")).toBe("npx vitest run");
+    expect(suggestCommandPrefix("npm run build")).toBe("npm run build");
+    expect(suggestCommandPrefix("make -j4")).toBe("make -j4");
+    // A bare program name would grant any script it is handed: keep the argument.
+    expect(suggestCommandPrefix("node scripts/migrate.mjs")).toBe("node scripts/migrate.mjs");
+    expect(suggestCommandPrefix("  pnpm test  ")).toBe("pnpm test");
+    expect(suggestCommandPrefix("npm test | tee out.log")).toBeUndefined();
+    expect(suggestCommandPrefix("")).toBeUndefined();
   });
 
   it("reads the list from .harness/config.json and applies it", async () => {

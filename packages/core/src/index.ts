@@ -137,6 +137,7 @@ export { JsonlAuditSink } from "./permissions/audit.js";
 export {
   matchAllowedCommand,
   splitCommandWords,
+  suggestCommandPrefix,
   type AllowedCommandMatch,
 } from "./permissions/allowed-commands.js";
 export {

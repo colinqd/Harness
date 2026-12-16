@@ -23,7 +23,7 @@
 | CLI 模型解析 | `tests/cli-model-paths.test.ts` | thread/crew 走同一工厂、检测模型写进事件、403 → failed |
 | 自动化服务定义 | `tests/service.test.ts` | systemd/launchd/schtasks 关键字段、非支持平台报错、`--write` 不覆盖 |
 | 并行 e2e | `scripts/e2e-parallel.mjs` | 3 线程并行各自 worktree、逐个门禁合并、同文件第二次合并必须被拒 |
-| 硬任务 e2e | `scripts/e2e-hard.mjs` | crew 线程 + 冷上下文子代理跨文件改动（done_criteria 按文件）、恰好三个文件变化、`read` 与 `bash` 成功且文件变更（`write` 或 `edit`，分别统计次数）、失败调用带原因（`bash(failed: exit 1: …)`）、compaction 如实报告、门禁 ff 合并后仍绿，默认要求 crew 真的派子代理（`--no-delegate` 接受自己干完、仍验三文件与门禁）、`allowedCommands` 含 `npm test` 与 `node --test`、被拒时打印命令原文与原因；失败时保留临时仓库并打印路径，`--keep` 成功也保留，`HARNESS_E2E_HARD_SCENARIO=write-only` 是「三个 write、没有 edit」的真模型形状回归 |
+| 硬任务 e2e | `scripts/e2e-hard.mjs` | crew 线程 + 冷上下文子代理跨文件改动（done_criteria 按文件）、**必需**三个文件必须变化、`read` 与 `bash` 成功且文件变更（`write` 或 `edit`，分别统计次数）、失败调用带完整原因、compaction 如实报告、门禁 ff 合并后仍绿；默认要求 crew 真的派子代理（`--no-delegate` 接受自己干完、仍验三文件与门禁）；额外文件按位置判：`tests/` 下的打印 warning 不判失败（真模型留下过 `tests/_tmp_check.test.js`），`src/` 下的直接失败，其他地方忽略；`allowedCommands` 含 `npm test`/`node --test`/`npx vitest run`，被拒时打印**完整命令**与「该往哪个配置项加哪一条」，失败汇总再重复一次并写 `<temp>/refusals.txt`（一行一条完整命令）；失败时保留临时仓库并打印路径，`--keep` 成功也保留；`HARNESS_E2E_HARD_SCENARIO=write-only` 是「三个 write、没有 edit、先失败一次 bash、再被拒一次」的真模型形状回归，`=extra-test-file` 是「留下临时测试文件」的那一种 |
 | MCP | `tests/mcp.test.ts` + `tests/fixtures/fake-mcp-server.mjs` | stdio 全链路、默认 ask 与前缀规则、崩溃隔离、超时、http SSE、Agent 调用 |
 | Hooks | `tests/hooks.test.ts` | preToolUse 改写/拒绝、postToolUse 改写、userPrompt 上下文、抛异常与超时的 fail-closed、failOpen 放行 |
 | 技能 | `tests/skills.test.ts` + `tests/instructions.test.ts` | 三层优先级与来源、frontmatter 缺失报错、只注入索引、`when` 相关标注、`show` 正文、坏文件不牵连 |

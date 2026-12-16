@@ -60,15 +60,20 @@ describe("harness init", () => {
     }
     const config = JSON.parse(readFileSync(join(workspace.dir, ".harness", "config.json"), "utf8")) as {
       safety: { mode: string };
+      allowedCommands: string[];
       allowedTools: string[];
       $comment: string;
     };
     expect(config.safety).toEqual({ mode: "standard" });
+    // Test runners only: they execute the project's own tests. A bare "node" is
+    // deliberately absent — it would grant every script in the repository.
+    expect(config.allowedCommands).toEqual(["npm test", "node --test", "npx vitest run"]);
     // A fresh workspace grants nothing: the comment mentions spawn_subagent, the
     // array must stay empty so standard safety is not silently permissive.
     expect(config.allowedTools).toEqual([]);
     expect(config.$comment).toContain("spawn_subagent");
     expect(config.$comment).not.toContain("bash");
+    expect(config.$comment).toContain("test runners");
     expect(JSON.parse(readFileSync(join(workspace.dir, ".harness", "mcp.json"), "utf8"))).toEqual({ servers: [] });
 
     const skill = readFileSync(join(workspace.dir, ".harness", "skills", "example", "SKILL.md"), "utf8");
